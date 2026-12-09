@@ -1,165 +1,150 @@
-# StormWave hands-on workshop: three-radio spectrum view and two-radio data experiment
+# Hands-on Session 1: StormWave waveform monitoring and RF data collection
 
-This workshop starts in the StormWave graphical application. Participants then keep its **Spectrum Monitor** running on one reserved USRP while a separate terminal script uses **two other USRPs** to transmit, receive, and save measurements. Allow approximately 25–35 minutes for the guided activities, plus time for hardware setup.
+In this assignment, we use **StormWave** in a UnionLabs container to transmit a waveform, observe it on a second USRP, and then collect a labeled RF dataset with a Python experiment. We finish by saving the results in the experiment workspace and downloading a copy for analysis.
 
-> **Scope:** The terminal script generates its own repeated BPSK or QPSK bursts with equal-length quiet periods. It does **not** transmit StormWave's HORNet, OFDM, or other GUI waveforms. The StormWave GUI monitor is a live visual aid; the script's separate receiver supplies the IQ, spectrum bands, and SNR estimate in the CSV.
+The goal is to complete one workflow from **container access → live RF observation → repeatable capture → reusable data**. The StormWave introduction uses two N210s. During data collection, one of those N210s stays on as a live monitor; the Python script uses the other N210 and a third N210/B210 for TX and RX.
 
-## Contents
+You will learn how to scale and open the StormWave container, run and monitor a GUI waveform, hand the transmitting radio to the Python script, choose experiment parameters and duration, inspect the IQ/CSV output, and download results for later analysis.
 
-| File | Purpose |
-| --- | --- |
-| `README.md` | Complete setup, presenter sequence, measurements, and troubleshooting. |
-| `QUICK_START.md` | Participant checklist for the bench. |
-| `stormwave_rf_experiment.py` | Interactive GNU Radio/UHD transmitter, receiver, and logger. |
-| `COPY_SCRIPT.md` | Entire `.py` source in a Python code block with a copy control in Markdown viewers. |
-| `.gitignore` | Keeps large IQ recordings and run output out of Git. |
+> **Presenter note:** The callouts below mark places to add screenshots. Verify the exact portal labels and radio assignments on the workshop account before presenting. The Python script transmits its **own Burst PSK** signal, not the GUI waveform from the introduction.
 
-## 1. Plan the three radios
+## Before you begin
 
-All three radios must be visible **from the same host/container** to both the GUI and the terminal. Write down their UHD address, physical label, and connection before starting:
+You need a UnionLabs account with access to the StormWave container, **three distinct radios visible inside that container**, and an approved RF path. The first GUI demonstration needs two N210s. Never connect TX directly to RX with an unattenuated cable. Confirm the site's permitted frequency and the available disk space before transmission.
 
-| Role | UHD address example | Hardware connection | Software |
-| --- | --- | --- | --- |
-| M: live monitor | `serial=<MONITOR_SERIAL>` or `addr=<MONITOR_IP>` | Monitor antenna, or a properly attenuated/isolated RF splitter output | StormWave GUI only |
-| T: transmitter | `serial=315F2A8` (example) | TX antenna on selected `TX/RX` port, or an attenuated RF cable | Terminal script only |
-| R: experiment receiver | `serial=315F2FB` (example) | RX antenna or attenuated RF cable on the RX port chosen in the script | Terminal script only |
+| Role | StormWave demo | Python collection |
+| --- | --- | --- |
+| **M: monitor N210** | StormWave spectrum monitor | Remains the GUI monitor |
+| **T: transmitter N210** | StormWave waveform TX | Script transmitter after GUI TX stops |
+| **R: receiver N210/B210** | Idle | Script receiver and dataset source |
 
-The actual selection numbers and devices vary by testbed. A B210 typically appears in discovery as `type: b200`; an N210 appears as `type: usrp2`. The script identifies B210 by serial and N210 by IP. **Never assign M to T or R.** The script can reserve M and remove it from the TX/RX menus. If only two radios are available, skip the simultaneous GUI monitor and use both for the experiment; stop the GUI monitor before opening those radios in the script.
+Write down each IP/serial and its physical RF connector. N210s generally appear to UHD as `type=usrp2` and can be selected by `addr=...`; B210s appear as `type=b200` and can be selected by serial. Menu numbers may change between sessions.
 
-**RF setup:** Use only your site's permitted frequency and approved antenna/cable setup. Do not directly connect a transmitter port to a receiver port with an unattenuated cable. If you use a cable solely between T and R, the third monitor needs an antenna or a suitably isolated/attenuated splitter path to see the signal. A monitor receiving only ambient noise does not invalidate the separate script's capture.
+This folder contains `stormwave_rf_experiment.py` (the runnable script), `COPY_SCRIPT.md` (the full source in one copyable block), `QUICK_START.md`, and `.gitignore`. Keep recordings in your assigned **persistent UnionLabs workspace**, not in this Git repository. In commands below, replace `<WORKSPACE_PATH>` with the **actual absolute path inside the container**. Raw IQ consumes about **480 MB/minute at 1 MS/s** or **960 MB/minute at 2 MS/s**.
 
-### Hardware and storage check
+## 1. Scale the StormWave container
 
-Run in a terminal **before** starting the GUI monitor:
+1. Sign in to UnionLabs, find the assigned **StormWave** container/image in your testbed, and use the portal's scale/start control to request **one running instance**.
+2. Wait for the instance to become ready, then open its graphical desktop through its **Connect/noVNC** entry. Open a terminal in that desktop.
+3. Check which radios this same container can access:
+
+   ```bash
+   uhd_find_devices
+   ```
+
+4. Identify M, T, and R by IP or serial, and verify the approved antenna/cable connections. If only two radios appear, you can run the GUI introduction, but you cannot simultaneously keep a separate monitor on while the Python script uses two radios.
+
+> **Screenshot to add:** StormWave container selection, scale/start control, ready state, and desktop connection.
+
+## 2. Start StormWave and test two N210s
+
+In the desktop terminal, launch StormWave:
 
 ```bash
-uhd_find_devices
-uhd_usrp_probe --args="serial=<REPLACE_WITH_B210_SERIAL>"
-df -h .
+cd /opt/stormwave
+python3 run_gui.py
+```
+
+If the GUI is already running, use the existing window.
+
+1. In **Configuration and Visualization**, select N210 **T** for GUI transmission. Verify its IP/serial in the GUI.
+2. Select a built-in waveform and an allowed frequency and modest TX gain. The example frequency below is **2.465 GHz**, if permitted at your site. Show participants where the waveform settings are displayed.
+3. Click **Reinitialize Monitor USRP** and choose the *other* N210, **M**. Verify the selected monitor's IP/serial. Click the button initially labeled **Monitor OFF** to start it.
+4. Set the monitor's **Frequency (Hz)** to `2.465e9`. If you edited this while the monitor was running, toggle it **off and back on** to apply the new center frequency.
+5. Start the GUI waveform transmission on **T**. Show the live spectrum on **M** and compare the display before and during transmission. Explain that the monitor is an independent RF receiver.
+
+The GUI monitor runs at about **500 kS/s**, displaying roughly **±250 kHz** around its center. It is a live view, not a saved recording of the full-band receiver dataset. If the signal is absent, check the center frequency, selected radios, antenna input, and the RF path between T and M.
+
+> **Screenshot to add:** Transmitter selection, monitor chooser, waveform settings, and live spectrum while GUI transmission runs.
+
+### Optional short app tour
+
+Show **Waveform Tools** (sample waveform/JSON creation and basic checks), **Terminal Log + UPS Power**, and **Data Collection**. The GUI's Data Collection tab does not make the raw receiver IQ and per-window SNR CSV produced by the Python experiment below.
+
+## 3. Stop transmission; leave the monitor on
+
+Stop the **StormWave GUI waveform transmission on T**. Confirm that its transmission is stopped and that the **spectrum monitor on M remains on**. Leave StormWave open. This releases T for the terminal script while M remains a visual reference. Do not assign T or R to the GUI monitor: the GUI and the script should not stream from the same radio at once.
+
+> **Screenshot to add:** GUI waveform stopped while the monitor remains visible and running.
+
+## 4. Load and run the Python script
+
+Open a **second terminal in the same container**. Put `stormwave_rf_experiment.py` in the workspace by cloning this repository, downloading that file from GitHub, or copying its entire code block from `COPY_SCRIPT.md`. Keep the `.py` file intact; copying only part of a function can cause an indentation error.
+
+```bash
+cd <WORKSPACE_PATH>
+python3 /path/to/01-StormWave/stormwave_rf_experiment.py
+```
+
+Replace both placeholder paths with your actual container paths. Check dependencies if the script cannot import a package:
+
+```bash
 python3 -c 'import numpy; from gnuradio import gr, blocks, uhd; print("Dependencies OK")'
 ```
 
-For an N210, use `--args="addr=<IP>"` instead. Confirm three unique devices, two working antenna paths, and free disk space. Complex64 IQ uses about **480 MB per minute at 1 MS/s** or **960 MB per minute at 2 MS/s**, plus a small CSV. Prefer a known persistent experiment workspace if the container's Desktop is temporary. USB 3 is preferable for B210 streaming; check UHD's reported USB mode. The container must have GNU Radio, UHD utilities, NumPy, and network/USB access to the devices.
+Answer the interactive prompts:
 
-## 2. Presenter introduction: StormWave GUI (about 5 minutes)
+1. Enter **`y`** for **Reserve one radio for the StormWave GUI monitor?** and select **M** by its IP/serial. M is removed from the later TX/RX choices.
+2. Select **T** as **TRANSMITTER** and **R** as **RECEIVER**. Verify each address, not only its menu number.
+3. Choose the receiver RF input, **`RX2`** or **`TX/RX`**, matching the physical connection. The script uses `TX/RX` on the transmitter. Check the printed UHD frontend and antenna at startup.
+4. Set **Output folder** to a path in your persistent workspace, such as `<WORKSPACE_PATH>/stormwave_run_01`, replacing the placeholder with the real path.
+5. Select the first-run values in the table and enter the duration in **minutes**. Check the disk estimate and enter **`y`** at **Start this RF transmission?**.
 
-1. Open a terminal in the StormWave graphical desktop and launch the application from its own directory:
-
-   ```bash
-   cd /opt/stormwave
-   python3 run_gui.py
-   ```
-
-   The GUI requires a desktop display (the noVNC graphical session is suitable). If the GUI is already running, use it instead of launching another copy.
-
-2. Show **Configuration and Visualization**: discover/select a USRP, choose a built-in waveform, see parameters generated from JSON, and explain Start/Pause. For this combined experiment, **do not press the GUI's waveform Start button**: the terminal will use T and R. If you demonstrate a GUI waveform first, stop it and release its radio before continuing.
-3. Show **Waveform Tools**: the compatibility checker checks a custom Python file's existence and the basic JSON structure; **Generate Sample Files** produces starter Python/JSON files. A passed check does not prove RF transmission.
-4. Show **Terminal Log + UPS Power** and **Data Collection**. The GUI's own data collection records configuration/GPS fields; it does not produce the received IQ/SNR measurements used in this workshop. Those come from the terminal script.
-5. Explain the three roles: M shows a live spectrum, T sends repeated BPSK/QPSK bursts, and R collects IQ and measurements.
-
-## 3. Reserve and start the GUI monitor (about 3 minutes)
-
-1. In **Configuration and Visualization**, leave the GUI waveform **stopped**. Click **Reinitialize Monitor USRP**. In the dialog, select the radio assigned to **M** and confirm its serial/IP in the message and monitor label. Do not select T or R.
-2. Click **Monitor OFF** to turn it on. The button should say **Monitor ON** and the spectrum panel should appear. The initial monitor frequency is **2.45 GHz**.
-3. In the monitor panel, set **Frequency (Hz)** to `2.465e9`, then finish editing. The current GUI code does **not** retune an already running monitor just because this text changes. Click **Monitor ON** to turn it off, then **Monitor OFF** to turn it back on. The panel is now initialized at 2.465 GHz. Verify the panel identifies radio M.
-4. The GUI monitor's sample rate is **500 kS/s**, displaying approximately **±250 kHz** around its center. It is a live view of only part of the experiment receiver's 1 or 2 MS/s sampled spectrum. Do not treat its display as calibrated received power or as the stored CSV spectrum.
-
-If M is unavailable, stop this monitor before using that radio elsewhere. A GUI process and terminal script should not try to stream from the same radio simultaneously.
-
-## 4. Run the terminal experiment (about 10 minutes)
-
-Open **another terminal** in the same desktop/container; keep the GUI monitor open. Put `stormwave_rf_experiment.py` somewhere accessible, then:
-
-```bash
-cd /path/to/this/workshop
-python3 stormwave_rf_experiment.py
-```
-
-Answer the prompts in this order:
-
-1. At **Reserve one radio for the StormWave GUI monitor?**, enter `y`. Select M; it is excluded from the following menus. If only two radios were discovered, the reservation prompt does not appear: the GUI monitor must be off.
-2. Select T as **TRANSMITTER**, then R as **RECEIVER**. Verify the printed serial or IP, not just menu number. The same radio cannot be chosen for both.
-3. Choose **Receiver RF input**: `RX2` or `TX/RX`, matching the *physical connector* carrying the RX antenna or attenuated cable. The transmitter uses `TX/RX`. The script prints UHD's selected frontend and antenna when it starts. If the hardware is on RF B but UHD has selected RF A, change the physical connection or verify the channel mapping before relying on the result.
-4. Enter a **new output folder**, for example `./workshop_run_01`. Use a new folder when changing script versions; the script checks the CSV header and rejects a folder with an incompatible older format.
-5. Choose **BPSK** or **QPSK**, frequency **2.460 / 2.465 / 2.470 GHz**, TX gain **6.5 / 10 / 15 dB**, and sample rate **1 / 2 MS/s**. Start with BPSK, **2.465 GHz**, **10 dB**, **1 MS/s**. The script uses a fixed **20 dB RX gain**.
-6. Enter duration in **minutes**. `0.5` is 30 seconds; `1` is one minute. Review the disk estimate, then enter `y` at the transmission confirmation.
-7. Watch the GUI monitor and terminal together. The terminal reports one window about every second. Each complete window is appended to the CSV immediately. The requested duration controls transmission time; an extra partial RX window can appear because RX starts about 0.3 seconds before TX.
-8. At **Run another configuration?**, enter `y` to append another run to the same CSV, or `n` to stop. Keep T, R, M, receiver input, RX gain, and sample rate fixed when comparing TX gain or modulation.
-
-If `SNR=None`, the burst/quiet contrast did not reach the script's **3 dB** reporting threshold in that window. It is not a software crash or a zero-BER result. First check M/T/R selection, frequency, correct RF A/B side, TX `TX/RX` port, the chosen RX port, and the attenuated/antenna RF path. A single nonempty SNR surrounded by empty values is not a stable link. GNU Radio buffer warnings can occur without stopping the capture; verify whether rows continue and inspect the IQ file/stream health.
-
-## 5. Inspect what was saved (about 5 minutes)
-
-The chosen output directory contains:
-
-- **`experiment_data.csv`:** one CSV for every run in that output directory, with approximately one row per second; each run has its own `run_id`.
-- **`<run_id>_<modulation>_rx_iq.cf32`:** separate continuous raw receiver samples. Each complex sample is interleaved, little-endian float32 **I, Q** (8 bytes per complex sample). At 1 MS/s, the file grows approximately 8 MB/s.
-
-The raw IQ is kept outside the CSV to avoid millions of numeric columns. These fields describe a CSV row:
-
-| Column | Meaning |
-| --- | --- |
-| `run_id`, `window_start_utc`, `window_end_utc`, `window_seconds` | Run and measurement interval. UTC timestamps. |
-| `waveform_type`, `modulation`, `monitor_device`, `tx_device`, `rx_device`, `tx_antenna`, `rx_antenna` | Labels and three radio roles. `waveform_type` is **Burst PSK**; it is not HORNet. |
-| `frequency_hz`, `tx_gain_db`, `rx_gain_db`, `sample_rate_sps`, `duration_minutes` | Requested settings. `applied_*` columns record what UHD actually configured. |
-| `burst_dbfs`, `noise_dbfs`, `burst_contrast_db` | Relative power during high/low 10 ms intervals, after per-interval DC mean removal. They are **not calibrated dBm**. |
-| `snr_estimate_db` | Estimated `(burst power − quiet power) / quiet power` in dB, only reported if contrast is at least 3 dB. Blank means insufficient separation. It is **not decoded-symbol SNR**. |
-| `dc_bin_dbfs`, `peak_outside_dc_dbfs` | Center FFT bin and highest bin more than 5 kHz away; a large center spike may reflect a receiver artifact or leakage. |
-| `spectrum_band_00_dbfs` … `spectrum_band_63_dbfs` | Coarse 64-band spectrum per one-second window, in relative FFT dBFS. Frequency of band `i` is `spectrum_first_band_center_hz + i × spectrum_band_spacing_hz`. At 1 MS/s, spacing is 15,625 Hz. |
-| `iq_file`, `iq_start_sample`, `iq_sample_count` | Which raw IQ file and sample range generated this row. |
-
-This script does **not** decode packets, measure BER, report absolute received dBm, or establish that one modulation is inherently better. SNR depends on the RF path and background conditions. An initial center-frequency/DC transient and an incomplete final row can differ from the steady middle windows.
-
-### Quick summary using only Python's standard library
-
-Change `CSV_PATH` to the output folder you used:
-
-```bash
-CSV_PATH=./workshop_run_01/experiment_data.csv python3 - <<'PY'
-import csv, os, statistics
-from collections import defaultdict
-runs = defaultdict(list)
-with open(os.environ['CSV_PATH'], newline='') as file:
-    for row in csv.DictReader(file):
-        runs[row['run_id']].append(row)
-for run_id, rows in runs.items():
-    full = [r for r in rows if float(r['window_seconds']) >= 0.99]
-    stable = full[1:] if len(full) > 1 else full  # omit first startup window
-    snr = [float(r['snr_estimate_db']) for r in stable if r['snr_estimate_db']]
-    print(run_id, rows[0]['modulation'], 'windows:', len(rows),
-          'median SNR (dB):', round(statistics.median(snr), 2) if snr else 'no reliable estimate')
-PY
-```
-
-## 6. Guided investigations (about 8 minutes)
-
-Keep the same T/R radios, cables/antennas, frequency, RX gain, sample rate, and duration unless the named variable is changing.
-
-| Activity | Runs | Explain to participants |
+| Parameter | Suggested first run | Other options |
 | --- | --- | --- |
-| Gain comparison | BPSK at 2.465 GHz, 1 MS/s; repeat at 6.5, 10, and 15 dB TX gain | Compare median burst level and estimated SNR across run IDs; do not confuse gain settings with calibrated TX output power. |
-| Modulation comparison | Same RF setup and gain; BPSK then QPSK for equal duration | Compare changes over time and spectrum bands. The code's BPSK/QPSK bursts have no demodulator, so this is not a BER comparison. |
-| Frequency comparison | Keep modulation/gain; repeat at 2.460, 2.465, and 2.470 GHz | Retune the **GUI monitor** between runs using OFF then ON; compare CSV power/SNR and environmental variation. |
-| Signal change event | Watch `noise_dbfs` and `snr_estimate_db` each second | Discuss what can cause a rise in noise or loss of burst separation, without assigning a cause from CSV alone. |
+| Modulation | BPSK | QPSK |
+| Frequency | 2.465 GHz | 2.460, 2.470 GHz |
+| TX gain | 10 dB | 6.5, 15 dB |
+| Sample rate | 1 MS/s | 2 MS/s |
+| Duration | 1 minute | Any value of at least 0.01 minute |
 
-The live monitor shows the signal if its third RF path receives it. The CSV and IQ are always measured on **R**, not M; a spectrum difference between the GUI and CSV may result from different receivers, antennas, gains, and sample rates.
+RX gain is fixed at **20 dB** in this script. The script sends repeated bursts separated by quiet intervals, captures IQ on R, and appends approximately one measurement row per second to a single CSV. At **Run another configuration?**, choose `y` to append another run with a new `run_id`, or `n` to finish. Change one experimental setting at a time for a useful comparison.
 
-## 7. Close and retain the results
+> **Screenshot to add:** Terminal monitor reservation, TX/RX selection, parameters, and the first measurement windows.
 
-1. Enter `n` at the script's rerun prompt. If interrupted with `Ctrl+C`, the flowgraphs stop and already flushed CSV rows remain, although the last partial window may not be written.
-2. In the GUI, turn the monitor **OFF**; close StormWave when finished.
-3. Keep the CSV and IQ recordings in your experiment storage. Avoid adding raw `.cf32` files or participant data to the Git repository.
-4. For reproducibility, note the actual radio serials/IPs, physical antenna/cable layout, date, script revision, and whether RF was over the air or attenuated cable.
+## 5. See the signal while data is collected
 
-## 8. Add the workshop files to an existing Git repository
+Keep StormWave's monitor and the terminal visible together. When the script begins transmission on T, M should show RF activity **if it has a usable path to the signal**. The terminal should print lines resembling `Window 1: SNR=... dB, burst=... dBFS`. Point out that **M supplies the live picture**, while **R supplies the saved dataset**. The monitor covers only a 500 kS/s slice, so a wider signal might not fit entirely in the plot.
 
-Copy `README.md`, `QUICK_START.md`, `stormwave_rf_experiment.py`, `COPY_SCRIPT.md`, and `.gitignore` into your desired repo folder (for example, `workshops/stormwave/`). From the **repository root**:
+If the script frequency changes on a later run, change the GUI monitor's frequency to match and toggle its monitor off/on to retune it. `SNR=None` means the script did not find at least **3 dB burst-to-quiet separation** in that window. Check the frequency, RF path, receiver antenna port, and radio roles. This estimate is based on received power; it is **not** decoded-symbol SNR or bit error rate.
 
-```bash
-git status
-git add workshops/stormwave/README.md workshops/stormwave/QUICK_START.md workshops/stormwave/stormwave_rf_experiment.py workshops/stormwave/COPY_SCRIPT.md workshops/stormwave/.gitignore
-git commit -m "Add StormWave three-radio workshop"
-git push
+> **Screenshot to add:** Live monitor spectrum beside the running terminal experiment.
+
+## 6. Save, inspect, and download the data
+
+After the timed run, the output folder in your workspace contains:
+
+```text
+stormwave_run_01/
+├── experiment_data.csv
+└── <run_id>_<modulation>_rx_iq.cf32
 ```
 
-Adjust the paths to the folder you chose. Open [`COPY_SCRIPT.md`](COPY_SCRIPT.md) for a fenced Python block that can be copied in one action, or open the actual `.py` file in your editor. Keep the `.py` as a real file for running; copying only a fragment from the middle of a function causes Python indentation errors.
+| Output | What it contains |
+| --- | --- |
+| `experiment_data.csv` | One combined time-series CSV for runs in this folder: settings, labels, radio IDs, time windows, estimated SNR, burst/noise power, 64 spectrum-band columns, and pointers into the IQ file. |
+| `*.cf32` | Continuous raw IQ as little-endian float32 I/Q pairs, about 8 bytes per complex sample. It is separate because millions of IQ samples do not fit usefully in a CSV row. |
+
+For each row, `iq_file`, `iq_start_sample`, and `iq_sample_count` identify the corresponding raw samples. `spectrum_band_00_dbfs` through `spectrum_band_63_dbfs` describe a coarse spectrum for that window. Relative `dBFS` values are **not calibrated dBm**. Blank `snr_estimate_db` means no reliable estimate was reported for that window.
+
+Inspect the result (after replacing `<WORKSPACE_PATH>`):
+
+```bash
+head -n 3 <WORKSPACE_PATH>/stormwave_run_01/experiment_data.csv
+ls -lh <WORKSPACE_PATH>/stormwave_run_01/
+```
+
+**Download demonstration:** In the UnionLabs workspace/file access interface, find `stormwave_run_01` and use the available download control to save `experiment_data.csv` to your laptop. If the deployment offers only SSH/SCP, use that testbed's documented SSH endpoint and file transfer instructions. Downloading IQ is optional because it can be hundreds of megabytes. Open the downloaded CSV in a spreadsheet or Python notebook and compare rows across runs.
+
+The same workflow can be repeated on **other UnionLabs testbeds that expose compatible UHD radios and software**, with that testbed's permitted RF settings and workspace path. UnionLabs lets experimenters access the testbed, execute the experiment, retain output in a workspace, and analyze downloaded data in their preferred tools.
+
+> **Screenshot to add:** Saved workspace folder, CSV preview, download action, and downloaded file opened locally.
+
+### Follow-up comparison
+
+Run BPSK again with **6.5 dB** and **15 dB** TX gain while keeping the radio roles, frequency, sample rate, RX port, and RF path fixed. Compare the middle full-second rows across `run_id` values. Ask participants whether burst level and estimated SNR change consistently. The dataset does not measure BER or calibrated transmitted power.
+
+## Finish
+
+Answer `n` when finished, turn off the GUI monitor, and leave the CSV/IQ in the persistent workspace. Your container's storage is temporary, download results if required **before** ending the instance.
+
