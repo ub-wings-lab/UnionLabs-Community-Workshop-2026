@@ -1,0 +1,7 @@
+# Generated experiment results: keep large IQ and participant data outside Git.
+*.cf32
+**/experiment_data.csv
+workshop_run_*/
+stormwave_experiments/
+__pycache__/
+*.pyc
