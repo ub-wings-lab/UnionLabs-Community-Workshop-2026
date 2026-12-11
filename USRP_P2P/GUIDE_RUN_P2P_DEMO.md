@@ -27,25 +27,13 @@ The whole demo takes about 15 minutes. The survey takes about 3 minutes per radi
 
 **0.1** Open a terminal on the desktop.
 
-**0.2** Make sure `~/Desktop/unionlabs` is a real folder, not a link to `/opt/unionlabs`:
-```bash
-ls -ld ~/Desktop/unionlabs
-```
-- The line starts with `d`: it's a folder. Go to 0.3.
-- The line starts with `l` and ends in `-> /opt/unionlabs`: it's a link. Replace it with a real copy:
-  ```bash
-  mv ~/Desktop/unionlabs ~/Desktop/unionlabs_copy
-  cp -a /opt/unionlabs ~/Desktop/unionlabs
-  ```
-  `unionlabs_copy` is still the link to `/opt/unionlabs`; the copy is the folder you'll work in.
-
-**0.3** Go to the folder and make a place for this demo's files:
+**0.2** Go to the platform folder on the desktop and make a place for this demo's files:
 ```bash
 cd ~/Desktop/unionlabs
 mkdir -p runs/p2p/searching
 ```
 
-**0.4** Run these three lines **in every terminal you open** for this demo:
+**0.3** Run these three lines **in every terminal you open** for this demo:
 ```bash
 cd ~/Desktop/unionlabs
 export UNION_TOPOLOGY_DIR=~/Desktop/unionlabs/runs/p2p
@@ -160,7 +148,7 @@ Each prints the exact radio command it would run: device, address, carrier, gain
 - the sink receives on `192.168.40.2`, `RX2`, at the data carrier;
 - the source transmits from `192.168.30.2`, `TX/RX`, at the same data carrier.
 
-`p2p-x310` is found by name because `UNION_TOPOLOGY_DIR` points to `runs/p2p` (step 0.4).
+`p2p-x310` is found by name because `UNION_TOPOLOGY_DIR` points to `runs/p2p` (step 0.3).
 
 ---
 
@@ -171,7 +159,7 @@ Each prints the exact radio command it would run: device, address, carrier, gain
 ./run.sh radio --topology p2p-x310 --node snk
 ```
 
-**Terminal 2: the source.** Open a new window, run the three lines from step 0.4, then:
+**Terminal 2: the source.** Open a new window, run the three lines from step 0.3, then:
 ```bash
 ./run.sh radio --topology p2p-x310 --node src
 ```
@@ -235,7 +223,7 @@ pkill -f sdr_system; pkill -f radio.sh
 | What you see | What to do |
 |---|---|
 | Run refused, names `REPLACE_ME_...` | Step 4.1: the source address is not filled in. |
-| `no topology 'p2p-x310' — looked in ...` | This terminal is missing step 0.4. Run the three lines, or give the full path `runs/p2p/p2p-x310.jsonc`. |
+| `no topology 'p2p-x310' — looked in ...` | This terminal is missing step 0.3. Run the three lines, or give the full path `runs/p2p/p2p-x310.jsonc`. |
 | `Transport endpoint is not connected`, or a new terminal fails to start bash | The shared `/workspace` mount has dropped. Run `export PATH=$(echo "$PATH" \| tr : '\n' \| grep -v '^/workspace' \| paste -sd:)` in that terminal. Everything in this guide lives on the Desktop, so it still works. |
 | An X310 is not found | The host's network port is not on that radio's subnet, or the 10 GbE link's MTU is too small. Check step 1. |
 | No `[ACQ]` lines on the sink (with `--phy-log on`) | Nothing was detected. Is the source running? Are the data carriers equal (step 4.2)? Lower `det_mult` (the rig works at 30–50). |
