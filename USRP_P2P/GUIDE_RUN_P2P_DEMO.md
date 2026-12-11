@@ -27,21 +27,24 @@ The whole demo takes about 15 minutes. The survey takes about 3 minutes per radi
 
 **0.1** Open a terminal on the desktop.
 
-**0.2** Go to the platform folder on the desktop and make a place for this demo's files:
+**0.2** Go to the platform folder. Do this **in every terminal you open** for this demo:
 ```bash
 cd ~/Desktop/unionlabs
-mkdir -p runs/p2p/searching
 ```
-
-**0.3** Run these three lines **in every terminal you open** for this demo:
-```bash
-cd ~/Desktop/unionlabs
-export UNION_TOPOLOGY_DIR=~/Desktop/unionlabs/runs/p2p
-export UNION_SETTINGS_DIR=~/Desktop/unionlabs/runs/p2p/searching
-```
-With these set, the survey results and the topology go into `runs/p2p/`, where you can open them from the desktop. Without them, they go to the shared workspace `/workspace/experiments/`.
-
 To open another terminal: **File > New Window** in the terminal's menu.
+
+**0.3** Check that the shared workspace is reachable:
+```bash
+ls /workspace/experiments/
+```
+You should see `searching` and `topologies` among the folders. The demo's files are kept there, on the lab's shared AWS storage, so they survive when the container is deleted:
+
+| Folder | What goes there |
+|---|---|
+| `/workspace/experiments/searching/` | the survey results (step 3); `run.sh` reads them back by itself |
+| `/workspace/experiments/topologies/` | the topology draft and your edited topology (steps 3–4) |
+
+If `ls` fails with `Transport endpoint is not connected`, the workspace is disconnected: end the session and start a new one before going on.
 
 ---
 
@@ -95,14 +98,17 @@ The survey listens on the 2.4 GHz band, finds quiet carriers, and measures the n
 **What to look for** at the end of the sink's survey:
 ```
 [prepare] available frequencies (2400, 2450, ... MHz) saved: ...
-[prepare] topology draft: /root/Desktop/unionlabs/runs/p2p/draft-<SINK_SERIAL>-<time>.jsonc
+[prepare] topology draft: /workspace/experiments/topologies/draft-<SINK_SERIAL>-<time>.jsonc
 ```
 
 **3.3** Give the sink's draft a short name. The source's survey writes a draft too, named after the source's serial; you don't need that one.
 ```bash
-ls runs/p2p/
-cp runs/p2p/draft-<SINK_SERIAL>-<time>.jsonc runs/p2p/p2p-x310.jsonc
+cd /workspace/experiments/topologies
+ls draft-*
+cp draft-<SINK_SERIAL>-<time>.jsonc p2p-x310.jsonc
+cd ~/Desktop/unionlabs
 ```
+The workspace is shared by every session on the lab's testbeds. If `p2p-x310.jsonc` already exists there from an earlier demo, overwrite it only if it's yours; otherwise pick another name, such as `p2p-x310-<yourname>.jsonc`, and use that name in the commands below.
 
 ---
 
@@ -110,7 +116,7 @@ cp runs/p2p/draft-<SINK_SERIAL>-<time>.jsonc runs/p2p/p2p-x310.jsonc
 
 Open the file in the desktop's editor, or with:
 ```bash
-nano runs/p2p/p2p-x310.jsonc
+nano /workspace/experiments/topologies/p2p-x310.jsonc
 ```
 
 The comment block at the top lists every carrier the survey found usable, best first. The file has two nodes: `src` (the source) and `snk` (the sink).
@@ -148,7 +154,7 @@ Each prints the exact radio command it would run: device, address, carrier, gain
 - the sink receives on `192.168.40.2`, `RX2`, at the data carrier;
 - the source transmits from `192.168.30.2`, `TX/RX`, at the same data carrier.
 
-`p2p-x310` is found by name because `UNION_TOPOLOGY_DIR` points to `runs/p2p` (step 0.3).
+`p2p-x310` is found by name: `run.sh` looks up topology names in `/workspace/experiments/topologies/`.
 
 ---
 
@@ -159,7 +165,7 @@ Each prints the exact radio command it would run: device, address, carrier, gain
 ./run.sh radio --topology p2p-x310 --node snk
 ```
 
-**Terminal 2: the source.** Open a new window, run the three lines from step 0.3, then:
+**Terminal 2: the source.** Open a new window, `cd ~/Desktop/unionlabs` (step 0.2), then:
 ```bash
 ./run.sh radio --topology p2p-x310 --node src
 ```
@@ -223,8 +229,8 @@ pkill -f sdr_system; pkill -f radio.sh
 | What you see | What to do |
 |---|---|
 | Run refused, names `REPLACE_ME_...` | Step 4.1: the source address is not filled in. |
-| `no topology 'p2p-x310' — looked in ...` | This terminal is missing step 0.3. Run the three lines, or give the full path `runs/p2p/p2p-x310.jsonc`. |
-| `Transport endpoint is not connected`, or a new terminal fails to start bash | The shared `/workspace` mount has dropped. Run `export PATH=$(echo "$PATH" \| tr : '\n' \| grep -v '^/workspace' \| paste -sd:)` in that terminal. Everything in this guide lives on the Desktop, so it still works. |
+| `no topology 'p2p-x310' — looked in ...` | The file isn't in the workspace's topologies folder. Check `ls /workspace/experiments/topologies/` and step 3.3, or give the full path `/workspace/experiments/topologies/p2p-x310.jsonc`. |
+| `Transport endpoint is not connected`, or a new terminal fails to start bash | The shared `/workspace` has disconnected. The survey and topology live there, so end the session and start a new one. (To keep a terminal usable meanwhile: `export PATH=$(echo "$PATH" \| tr : '\n' \| grep -v '^/workspace' \| paste -sd:)`.) |
 | An X310 is not found | The host's network port is not on that radio's subnet, or the 10 GbE link's MTU is too small. Check step 1. |
 | No `[ACQ]` lines on the sink (with `--phy-log on`) | Nothing was detected. Is the source running? Are the data carriers equal (step 4.2)? Lower `det_mult` (the rig works at 30–50). |
 | `[ACQ]` lines appear but chunks keep failing CRC | Detection and sync work; the data is corrupted. More gain won't help. Check the carriers and try a different one from the survey list. |
@@ -239,7 +245,7 @@ pkill -f sdr_system; pkill -f radio.sh
 
 | What | Where |
 |---|---|
-| This demo's files | `~/Desktop/unionlabs/runs/p2p/`: the survey in `searching/`, the topology `p2p-x310.jsonc` |
+| This demo's files | survey: `/workspace/experiments/searching/`; topology: `/workspace/experiments/topologies/p2p-x310.jsonc` |
 | Every topology the platform can find | `./run.sh topologies` |
 | Survey options | `./prepare.sh --help` |
 | A finished X310 pair (TCP ACK) | `deploy/workspace/topologies/echo-pair-x310.jsonc` |
