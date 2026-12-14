@@ -40,33 +40,66 @@ This baseline provides a working reference for future wireless research experime
 
 ## Experiment architecture
 
-```text
-UE pod / Dell Precision 7920                 gNB pod / PowerEdge R760xs
-+------------------------+                   +------------------------+
-| OAI UE (nr-uesoftmodem)|                   | OAI gNB (nr-softmodem) |
-| oaitun_ue1             |                   |                        |
-+-----------+------------+                   +------------+-----------+
-            | Ethernet / UHD                              | Ethernet / UHD
-+-----------v------------+    5G NR radio    +------------v-----------+
-| USRP X310              |<---------------->| USRP X310              |
-| 192.168.40.2           |    n78, TDD       | 192.168.30.2           |
-+------------------------+                   +------------------------+
-                                                          |
-                                     +--------------------+------------------+
-                                     | N2 / NGAP (control)| N3 / GTP-U (data)|
-                                     v                    v                  |
-                                +---------+          +---------+             |
-                                |   AMF   |          |   UPF   |             |
-                                +---------+          +----+----+             |
-                                     5G Core              | N6               |
-                              (AMF, SMF, UPF, etc.)       v                  |
-                                                   +------------+            |
-                                                   | oai-ext-dn |            |
-                                                   | ping/iperf3|            |
-                                                   +------------+            |
+The goal is to send real IP traffic from the **UE** to the **external data network** through the 5G wireless link. Read the diagram from left to right: blue components carry the experiment traffic, purple components manage the connection, and the green component is the traffic endpoint.
+
+```mermaid
+flowchart LR
+    subgraph UE_HOST["1. UE side · Dell Precision 7920"]
+        UE["<b>OAI UE</b><br/>UE pod · nr-uesoftmodem<br/>ping / iperf3 client<br/>oaitun_ue1"]
+        XR_UE["<b>USRP X310</b><br/>192.168.40.2"]
+        UE <-->|Ethernet / UHD| XR_UE
+    end
+
+    subgraph GNB_HOST["2. Base station side · PowerEdge R760xs"]
+        XR_GNB["<b>USRP X310</b><br/>192.168.30.2"]
+        GNB["<b>OAI gNB</b><br/>gNB pod · nr-softmodem"]
+        XR_GNB <-->|Ethernet / UHD| GNB
+    end
+
+    subgraph CORE["3. OAI 5G Core · Docker on gNB host"]
+        UPF["<b>UPF</b><br/>Forwards user data"]
+        AMF["<b>AMF</b><br/>Registers the UE"]
+        SMF["<b>SMF</b><br/>Manages data sessions"]
+        AMF <-.->|N11| SMF
+        SMF <-.->|N4 / PFCP| UPF
+    end
+
+    DN["<b>4. External Data Network</b><br/>oai-ext-dn · Docker on gNB host<br/>ping destination / iperf3 server"]
+
+    XR_UE <-->|5G NR wireless link<br/>n78 · TDD| XR_GNB
+    GNB <-->|N3 / GTP-U| UPF
+    UPF <-->|N6 / IP| DN
+    GNB <-.->|N2 / NGAP| AMF
+
+    classDef data fill:#E0F2FE,stroke:#0284C7,color:#0C2940,stroke-width:1.5px;
+    classDef control fill:#F3E8FF,stroke:#9333EA,color:#3B185F,stroke-width:1.5px;
+    classDef endpoint fill:#DCFCE7,stroke:#16A34A,color:#14532D,stroke-width:1.5px;
+    class UE,XR_UE,XR_GNB,GNB,UPF data;
+    class AMF,SMF control;
+    class DN endpoint;
+    linkStyle 0,1,4,5,6 stroke:#0284C7,stroke-width:2.5px;
+    linkStyle 2,3,7 stroke:#9333EA,stroke-width:1.5px;
 ```
 
-The two radios exchange actual 5G NR signals. The Ethernet links between the hosts and their USRPs carry radio samples and device control; they are **not** the 5G application data path. The core and external data network (DN) run on the gNB side in Docker containers.
+**How to read the diagram:**
+
+| Visual element | Meaning |
+| --- | --- |
+| Blue boxes and solid arrows | Main path between the UE and external data network. The solid radio and Ethernet/UHD links carry radio samples or signals, including both user data and radio signaling. |
+| Purple boxes and dashed arrows | Control-plane functions and interfaces that register the UE and establish its data session. |
+| Green box | The external data network container where we send pings and run the iperf3 server. |
+| Double-headed arrows | Communication in both directions (uplink and downlink on the user-data path). |
+
+### What happens during the experiment?
+
+1. **Start the network:** The 5G Core starts, and the gNB connects to the AMF over N2.
+2. **Connect the UE:** The two X310 radios exchange 5G NR signals. The UE synchronizes with the gNB and establishes a radio connection.
+3. **Establish a data session:** The UE registers with the core; the SMF manages the PDU session and configures the UPF. The UE receives an IP address on `oaitun_ue1`.
+4. **Test the connection:** Run ping and iperf3 from the UE pod to `oai-ext-dn`. The packets travel through the UE modem, both radios, the gNB and the UPF. Replies and downlink traffic follow the reverse path.
+
+The X310s are physical SDRs attached to their respective servers, not containers. Ethernet/UHD carries radio samples and device control between each modem and its radio; it is not a direct application IP path to the DN. N2 and N3 originate from the gNB software, not the X310. The UE's logical N1/NAS signaling to the AMF is relayed through the gNB. Other core functions (AUSF, UDM and UDR) are omitted from the diagram for clarity. The 5G Core and external DN run in Docker containers on the gNB side.
+
+Core interface reference: [5G System Architecture (3GPP TS 23.501)](https://www.3gpp.org/dynareport/23501.htm).
 
 | Component | Purpose in this experiment |
 | --- | --- |
