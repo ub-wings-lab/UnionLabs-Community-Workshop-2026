@@ -3,11 +3,8 @@
 *Building a Global Federated Ecosystem for Experimental Wireless Research*
 
 **December 18, 2026 | University of Florida, Gainesville, FL, USA**  
-**Format:** Hybrid workshop — in-person and online via Zoom
 
 ![Conceptual illustration of the UnionLabs federated wireless research ecosystem](./assets/unionlabs-workshop-2026.png)
-
-*Illustration of the federated experimentation concept; map markers are illustrative, not verified testbed locations.*
 
 ## About UnionLabs
 
