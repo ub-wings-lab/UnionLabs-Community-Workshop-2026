@@ -1,0 +1,1184 @@
+# OAI 5G NR Baseline — Hands-on Session
+
+UnionLabs Community Workshop | WINGS Lab — UB-OAI 5G Testbed
+
+## Overview
+
+In this hands-on session, we will establish a complete **5G New Radio (NR) Standalone (SA)** connection using OpenAirInterface (OAI) and two USRP X310 software-defined radios (SDRs) on the UnionLabs platform. We will launch a 5G core and base station (gNB), connect a software-based user equipment (UE) over the radio link, and send real IP traffic through the 5G network.
+
+This baseline provides a working reference for future wireless research experiments, including radio performance measurement, RAN monitoring, intelligent resource allocation and O-RAN xApp/dApp experiments. No E2, E3, RIC, xApp or dApp setup is required for this session.
+
+### Learning objectives
+
+- Launch the gNB and UE experiment containers remotely using UnionLabs.
+- Identify and verify the two assigned USRP X310 radios.
+- Configure and start the OAI 5G Core (5GC) and gNB.
+- Synchronize and register the OAI UE and establish a PDU session.
+- Verify the UE's IP connectivity through the 5G user plane using `ping`.
+- Measure uplink and downlink throughput with TCP and UDP using `iperf3`.
+- Collect the results, identify common failures and safely release testbed resources.
+
+### Table of contents
+
+- [Experiment architecture](#experiment-architecture)
+- [Prerequisites and experiment parameters](#prerequisites-and-experiment-parameters)
+- [Step 1 — Scale one gNB pod and one UE pod](#step-1--scale-one-gnb-pod-and-one-ue-pod)
+- [Step 2 — Verify the gNB and UE radios](#step-2--verify-the-gnb-and-ue-radios)
+- [Step 3 — Install the gNB configuration](#step-3--install-the-gnb-configuration)
+- [Step 4 — Start the OAI 5G Core](#step-4--start-the-oai-5g-core)
+- [Step 5 — Start the OAI gNB](#step-5--start-the-oai-gnb)
+- [Step 6 — Start the OAI UE](#step-6--start-the-oai-ue)
+- [Step 7 — Verify the PDU session and IP connectivity](#step-7--verify-the-pdu-session-and-ip-connectivity)
+- [Step 8 — Prepare the iperf3 server and client](#step-8--prepare-the-iperf3-server-and-client)
+- [Step 9 — Measure TCP throughput](#step-9--measure-tcp-throughput)
+- [Step 10 — Measure UDP throughput, jitter and packet loss](#step-10--measure-udp-throughput-jitter-and-packet-loss)
+- [Step 11 — Save and interpret experiment results](#step-11--save-and-interpret-experiment-results)
+- [Step 12 — Stop the experiment and release resources](#step-12--stop-the-experiment-and-release-resources)
+- [Troubleshooting](#troubleshooting)
+- [Completion checklist](#completion-checklist)
+- [References](#references)
+
+## Experiment architecture
+
+```text
+UE pod / Dell Precision 7920                 gNB pod / PowerEdge R760xs
++------------------------+                   +------------------------+
+| OAI UE (nr-uesoftmodem)|                   | OAI gNB (nr-softmodem) |
+| oaitun_ue1             |                   |                        |
++-----------+------------+                   +------------+-----------+
+            | Ethernet / UHD                              | Ethernet / UHD
++-----------v------------+    5G NR radio    +------------v-----------+
+| USRP X310              |<---------------->| USRP X310              |
+| 192.168.40.2           |    n78, TDD       | 192.168.30.2           |
++------------------------+                   +------------------------+
+                                                          |
+                                     +--------------------+------------------+
+                                     | N2 / NGAP (control)| N3 / GTP-U (data)|
+                                     v                    v                  |
+                                +---------+          +---------+             |
+                                |   AMF   |          |   UPF   |             |
+                                +---------+          +----+----+             |
+                                     5G Core              | N6               |
+                              (AMF, SMF, UPF, etc.)       v                  |
+                                                   +------------+            |
+                                                   | oai-ext-dn |            |
+                                                   | ping/iperf3|            |
+                                                   +------------+            |
+```
+
+The two radios exchange actual 5G NR signals. The Ethernet links between the hosts and their USRPs carry radio samples and device control; they are **not** the 5G application data path. The core and external data network (DN) run on the gNB side in Docker containers.
+
+| Component | Purpose in this experiment |
+| --- | --- |
+| UnionLabs | Provides remote access to the testbed, container environments and SDR resources. |
+| OAI UE | Implements the 5G terminal/modem in software, acting like the modem in a smartphone. |
+| USRP X310 (UE) | Transmits and receives radio signals for the UE. |
+| OAI gNB | Implements the 5G base station, broadcasts synchronization signals and schedules radio resources. |
+| USRP X310 (gNB) | Transmits and receives the base station's radio signals. |
+| AMF | Handles UE registration, access and mobility-related signaling. |
+| AUSF / UDM / UDR | Support authentication and subscriber information in the 5G core. |
+| SMF | Manages the PDU session and coordinates the user-plane path. |
+| UPF | Forwards user IP packets between the gNB and the external data network. |
+| `oai-ext-dn` | External data network container used as the destination for ping and the iperf3 server. |
+| `oaitun_ue1` | Virtual IP interface created by the OAI UE for application traffic through the established PDU session. |
+
+**How it works:** The UE first detects the gNB's synchronization signal, then performs random access and establishes an RRC connection. The UE registers with the core, which authenticates the subscriber and establishes a PDU session. The UE receives an IP address and can exchange data with the DN through the radio link and UPF.
+
+The two traffic directions used throughout this guide are:
+
+```text
+Uplink   (UL): UE → gNB → UPF → external DN
+Downlink (DL): external DN → UPF → gNB → UE
+```
+
+## Prerequisites and experiment parameters
+
+### Prerequisites
+
+- A UnionLabs account with access to **WINGS Lab → UB-OAI 5G**.
+- Both experiment servers are online and available for your session.
+- The workshop container images are available and already contain the appropriate OAI builds. The gNB image includes the OAI core Compose deployment; the UE image must have access to its assigned radio and the privileges required to create the UE tunnel.
+- Two distinct X310 radios with the workshop RF setup ready. Do not change antenna connections, RF attenuation, frequency or transmit power without the testbed operator's approval.
+- Permission to use the workshop's designated RF setup.
+
+> [!IMPORTANT]
+> This is a controlled laboratory experiment. Band n78 is not generally license-free. Run the softmodems only on the testbed's authorized RF setup (for example, an approved shielded or properly attenuated conducted setup, or an authorized over-the-air setup). Do not transmit on an unapproved frequency or connect two RF transmit ports directly without suitable attenuation and operator approval. The supplied core/security settings are for the isolated workshop, not a production or public cellular network.
+
+### Hardware and container assignments
+
+| Role | Container image | Tag | Server | SDR address | Reference serial |
+| --- | --- | --- | --- | --- | --- | --- |
+| gNB + 5G Core | `UB-OAI5G-gNB` | `v1` | PowerEdge R760xs-UB-OAI5G-Server | `192.168.30.2` | `327D81E` |
+| UE | `UB-OAI5G-UE` | `latest` | Dell Precision 7920-Desktop Server | `192.168.40.2` | `30AF225` |
+
+### Baseline 5G NR parameters
+
+| Parameter | Value used in this session | Purpose |
+| --- | --- | --- |
+| Operating mode | 5G SA | Uses a 5G core without an LTE anchor. |
+| NR band | n78 | Workshop radio frequency band. |
+| UE carrier frequency (`-C`) | 3,550,080,000 Hz (3550.08 MHz) | Tunes the UE to the configured NR carrier. |
+| Channel bandwidth | 20 MHz nominal | Corresponds to the 51-RB configuration at 30 kHz SCS. |
+| Number of resource blocks | 51 | Defines the configured carrier resources. |
+| Numerology | 1 (30 kHz subcarrier spacing) | Defines the OFDM subcarrier spacing and slot timing. |
+| UE SSB offset (`--ssb`) | 186 | Helps locate the synchronization signal within the carrier. |
+| gNB absolute SSB frequency (NR-ARFCN) | 636672 | Identifies the synchronization signal frequency. |
+| TDD periodicity | 5 ms | Repeating time-domain uplink/downlink pattern. |
+| TDD pattern | 7 DL slots, 6 DL symbols; 2 UL slots, 4 UL symbols | Allocates downlink and uplink time resources, including a mixed slot. |
+| gNB RF channels | 1 TX, 1 RX | Single-channel baseline. |
+| PLMN | MCC `001`, MNC `01` | Test mobile network identity. |
+| UE IMSI | `001010000000001` | Preconfigured workshop subscriber identity. |
+| Tracking area code | 1 | Identifies the tracking area. |
+| Slice service type | SST 1 | Configured network slice service type. |
+| gNB minimum RX/TX timing | 6 | Provides turnaround time for UE processing and uplink scheduling. |
+| PRACH detection threshold | 150 (configuration file) | Random access detection setting. |
+| gNB receive gain setting | 90 (launch override) | Overrides `max_rxgain = 110` in the configuration file. |
+| UE receive gain setting | 100 (launch argument) | UE receive gain parameter used in the supplied quick guide. |
+| UE IP tunnel | `oaitun_ue1` | Carries UE application traffic. |
+| iperf3 port | 5202 | Avoids the commonly occupied default port 5201. |
+
+The OAI gain parameters are not necessarily the actual RF hardware gain in dB; the radio driver and calibration offsets affect the effective gain. Do not interpret these values as transmit power. Use the startup logs to inspect actual hardware gain.
+
+### Core network reference addresses
+
+| Network component | Reference setting |
+| --- | --- |
+| gNB N2/N3 interface | `oai-cn5g` |
+| gNB N2/N3 IPv4 | `192.168.70.129/26` |
+| AMF IPv4 | `192.168.70.132` |
+| GTP-U (N3) port | UDP 2152 |
+| External DN IPv4 | Discover at runtime (example: `192.168.70.135`) |
+| UE PDU session IPv4 | Assigned by the core (example: `10.0.0.3`) |
+
+The DN and UE addresses are examples only; always discover the actual addresses in Step 7. If the gNB interface or AMF address differs from the configuration, stop and consult the workshop operator before proceeding.
+
+## Step 1 — Scale one gNB pod and one UE pod
+
+1. Log in to the UnionLabs portal.
+2. Open **WINGS Lab → UB-OAI 5G**.
+3. Verify that both the PowerEdge R760xs and Dell Precision 7920 servers show **Online**.
+4. Click **Select Container Image**, choose `UB-OAI5G-gNB` with tag `v1`, and click **Confirm**.
+5. Click **Connect** on the **PowerEdge R760xs-UB-OAI5G-Server** row. Select **1 pod** if prompted.
+6. Wait until the session shows **Running** and open its noVNC desktop. Keep this tab open.
+7. Return to the testbed page and select `UB-OAI5G-UE` with tag `latest`.
+8. Click **Confirm**, then click **Connect** on the **Dell Precision 7920-Desktop Server** row. Select **1 pod** if prompted.
+9. Wait until the UE session shows **Running** and open its noVNC desktop in a second browser tab.
+
+If both pods are already running for your reservation, reuse your existing desktops. Do not create additional pods or use a radio assigned to another participant.
+
+### Terminal organization
+
+Open the terminals inside the respective remote noVNC desktops, not on your local laptop. Use the following labels throughout the session:
+
+| Terminal | Location | Purpose |
+| --- | --- | --- |
+| **gNB-T1** | gNB desktop | Radio verification, configuration, core startup, then continuous gNB process. |
+| **gNB-T2** | gNB desktop | Core health checks, DN address discovery and diagnostics. |
+| **gNB-T3** | gNB desktop | Runs the iperf3 server inside `oai-ext-dn`. |
+| **UE-T1** | UE desktop | Radio verification, then continuous UE process. |
+| **UE-T2** | UE desktop | UE IP checks, ping, iperf3 client and result collection. |
+
+> All shell commands are provided as fenced Bash blocks. GitHub displays a copy button on these blocks. Copy the commands in order into the specified terminal. Output examples are not commands.
+
+## Step 2 — Verify the gNB and UE radios
+
+### 2.1 Verify the gNB radio — gNB-T1
+
+```bash
+uhd_find_devices
+```
+
+Expected radio address: `192.168.30.2` (reference serial `327D81E`). Check reachability and device information:
+
+```bash
+ping -c 3 192.168.30.2
+uhd_usrp_probe --args="addr=192.168.30.2"
+```
+
+### 2.2 Verify the UE radio — UE-T1
+
+```bash
+uhd_find_devices
+```
+
+Expected radio address: `192.168.40.2` (reference serial `30AF225`).
+
+```bash
+ping -c 3 192.168.40.2
+uhd_usrp_probe --args="addr=192.168.40.2"
+```
+
+**Checkpoint:** Both devices should be detected, and each should have a different physical serial number. The probe should complete without a device access error. If a radio is missing or already in use, resolve the assignment before starting either softmodem. Do not run UHD probe or streaming benchmarks on a radio while its softmodem is active.
+
+## Step 3 — Install the gNB configuration
+
+The supplied [x310.conf](./x310.conf) contains the baseline gNB configuration and must be stored at:
+
+```text
+/opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf
+```
+
+Choose **one** of the following methods. Both install the same configuration. An existing configuration that differs is backed up before replacement; use this only in your assigned workshop pod.
+
+### Option A — Download the configuration from this repository
+
+1. Open [x310.conf](./x310.conf) in the same GitHub directory as this README.
+2. Use GitHub's **Download raw file** button (or open **Raw** and save the file as `x310.conf`).
+3. Make the downloaded file available inside your gNB pod, using your workshop file-transfer/workspace method. Alternatively, open the repository directly inside the remote desktop browser and download it there.
+4. In **gNB-T1**, run the following block. Enter the actual path to the downloaded file when prompted (for example, `/root/Downloads/x310.conf`).
+
+```bash
+(
+  read -rp "Path to downloaded x310.conf: " SRC
+  CONF=/opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf
+  [ -f "$SRC" ] || { echo "File not found: $SRC"; exit 1; }
+  [ -d "$(dirname "$CONF")" ] || { echo "OAI config directory not found"; exit 1; }
+  if [ -f "$CONF" ] && cmp -s "$SRC" "$CONF"; then
+    echo "x310.conf already matches the downloaded file."
+    exit 0
+  fi
+  if [ -e "$CONF" ]; then
+    sudo cp -a "$CONF" "$CONF.bak.$(date +%Y%m%d-%H%M%S)" || exit 1
+  fi
+  sudo install -m 0644 "$SRC" "$CONF" && echo "Installed $CONF"
+)
+```
+
+### Option B — Copy and paste the complete configuration
+
+No download is necessary. Expand the section below and use GitHub's copy button to copy the **entire Bash block** into **gNB-T1**. It includes the full supplied `x310.conf` and installs it in the correct location. Do not copy only part of the block.
+
+<details>
+<summary><strong>Expand to copy the full x310.conf installation command</strong></summary>
+
+```bash
+(
+  CONF=/opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf
+  [ -d "$(dirname "$CONF")" ] || { echo "OAI config directory not found"; exit 1; }
+  tmp=$(mktemp) || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  cat > "$tmp" <<'X310_CONFIG'
+Active_gNBs = ( "gNB-OAI" );
+
+# Asn1_verbosity, choice in: none, info, annoying
+Asn1_verbosity = "none";
+
+gNBs =
+(
+  {
+    ////////// Identification parameters:
+    gNB_ID   = 0xe00;
+    gNB_name = "gNB-OAI";
+
+    // Tracking area code, 0x0000 and 0xfffe are reserved values
+    tracking_area_code = 1;
+
+    plmn_list = (
+      {
+        mcc = 001;
+        mnc = 01;
+        mnc_length = 2;
+
+        snssaiList = (
+          {
+            sst = 1;
+          }
+        );
+      }
+    );
+
+    nr_cellid = 12345678L;
+
+    ////////// Physical parameters:
+    # CHANGED: 2 -> 6. UE crashed with "K2 (2) needs to be higher than
+    # DURATION_RX_TO_TX (3)" while scheduling Msg3 PUSCH. At mu=1 the UE needs
+    # >=3 slots RX->TX turnaround; 6 is the standard value with margin.
+    min_rxtxtime = 6;
+
+    servingCellConfigCommon =
+    (
+      {
+        #spCellConfigCommon
+
+        # downlinkConfigCommon
+        # frequencyInfoDL
+
+        # Band 78, around 3.6 GHz
+        absoluteFrequencySSB              = 636672;
+        dl_frequencyBand                  = 78;
+        dl_absoluteFrequencyPointA        = 636060;
+
+        # scs-SpecificCarrierList
+        dl_offstToCarrier                 = 0;
+
+        # subcarrierSpacing
+        # 0=kHz15, 1=kHz30, 2=kHz60, 3=kHz120
+        dl_subcarrierSpacing              = 1;
+        dl_carrierBandwidth               = 51;
+
+        # initialDownlinkBWP
+        # genericParameters
+        initialDLBWPlocationAndBandwidth  = 13750;
+
+        # subcarrierSpacing
+        # 0=kHz15, 1=kHz30, 2=kHz60, 3=kHz120
+        initialDLBWPsubcarrierSpacing     = 1;
+
+        # pdcch-ConfigCommon
+        initialDLBWPcontrolResourceSetZero = 11;
+        initialDLBWPsearchSpaceZero        = 0;
+
+        # uplinkConfigCommon
+        # frequencyInfoUL
+        ul_frequencyBand                  = 78;
+
+        # scs-SpecificCarrierList
+        ul_offstToCarrier                 = 0;
+
+        # subcarrierSpacing
+        # 0=kHz15, 1=kHz30, 2=kHz60, 3=kHz120
+        ul_subcarrierSpacing              = 1;
+        ul_carrierBandwidth               = 51;
+        pMax                              = 20;
+
+        # initialUplinkBWP
+        # genericParameters
+        initialULBWPlocationAndBandwidth  = 13750;
+
+        # subcarrierSpacing
+        # 0=kHz15, 1=kHz30, 2=kHz60, 3=kHz120
+        initialULBWPsubcarrierSpacing     = 1;
+
+        # rach-ConfigCommon
+        # rach-ConfigGeneric
+        prach_ConfigurationIndex          = 98;
+
+        # prach_msg1_FDM
+        # 0 = one, 1 = two, 2 = four, 3 = eight
+        prach_msg1_FDM                    = 0;
+        prach_msg1_FrequencyStart         = 0;
+        zeroCorrelationZoneConfig         = 13;
+        preambleReceivedTargetPower       = -96;
+
+        # preambleTransMax
+        # 0..10 = 3,4,5,6,7,8,10,20,50,100,200
+        preambleTransMax                  = 6;
+
+        # powerRampingStep
+        # 0=dB0, 1=dB2, 2=dB4, 3=dB6
+        powerRampingStep                  = 1;
+
+        # ssb_perRACH_OccasionAndCB_PreamblesPerSSB_PR
+        # 1=oneeighth, 2=onefourth, 3=half, 4=one, 5=two, 6=four, 7=eight, 8=sixteen
+        ssb_perRACH_OccasionAndCB_PreamblesPerSSB_PR = 4;
+
+        # oneHalf 0..15 = 4,8,12,16,...60,64
+        ssb_perRACH_OccasionAndCB_PreamblesPerSSB    = 14;
+
+        # ra_ContentionResolutionTimer
+        # 0..7 = 8,16,24,32,40,48,56,64
+        ra_ContentionResolutionTimer      = 7;
+
+        rsrp_ThresholdSSB                 = 19;
+
+        # prach-RootSequenceIndex_PR
+        # 1 = 839, 2 = 139
+        prach_RootSequenceIndex_PR        = 2;
+        prach_RootSequenceIndex           = 1;
+
+        # SCS for msg1
+        msg1_SubcarrierSpacing            = 1;
+
+        # restrictedSetConfig
+        # 0=unrestricted, 1=restricted type A, 2=restricted type B
+        restrictedSetConfig               = 0;
+
+        msg3_DeltaPreamble                = 1;
+        p0_NominalWithGrant               = -90;
+
+        # pucch-ConfigCommon setup
+        # pucchGroupHopping
+        # 0 = neither, 1 = group hopping, 2 = sequence hopping
+        pucchGroupHopping                 = 0;
+        hoppingId                         = 40;
+        p0_nominal                        = -90;
+
+        ssb_PositionsInBurst_Bitmap       = 1;
+
+        # ssb_periodicityServingCell
+        # 0=ms5, 1=ms10, 2=ms20, 3=ms40, 4=ms80, 5=ms160
+        ssb_periodicityServingCell        = 2;
+
+        # dmrs_TypeA_position
+        # 0 = pos2, 1 = pos3
+        dmrs_TypeA_Position               = 0;
+
+        # subcarrierSpacing
+        # 0=kHz15, 1=kHz30, 2=kHz60, 3=kHz120
+        subcarrierSpacing                 = 1;
+
+        # tdd-UL-DL-ConfigurationCommon
+        referenceSubcarrierSpacing        = 1;
+
+        # pattern1
+        # dl_UL_TransmissionPeriodicity
+        # 0=ms0p5, 1=ms0p625, 2=ms1, 3=ms1p25, 4=ms2, 5=ms2p5, 6=ms5, 7=ms10
+        dl_UL_TransmissionPeriodicity     = 6;
+        nrofDownlinkSlots                 = 7;
+        nrofDownlinkSymbols               = 6;
+        nrofUplinkSlots                   = 2;
+        nrofUplinkSymbols                 = 4;
+
+        ssPBCH_BlockPower                 = -25;
+      }
+    );
+
+    # ------- SCTP definitions
+    SCTP :
+    {
+      # Number of streams to use in input/output
+      SCTP_INSTREAMS  = 2;
+      SCTP_OUTSTREAMS = 2;
+    };
+
+    ////////// AMF parameters:
+    # This is the AMF container IP from show-oai-amf-ip.
+    amf_ip_address =
+    (
+      {
+        ipv4       = "192.168.70.132";
+        ipv6       = "192:168:30::17";
+        active     = "yes";
+        preference = "ipv4";
+      }
+    );
+
+    NETWORK_INTERFACES :
+    {
+      # gNB local interface/IP for N2 connection to AMF
+      GNB_INTERFACE_NAME_FOR_NG_AMF = "oai-cn5g";
+      GNB_IPV4_ADDRESS_FOR_NG_AMF   = "192.168.70.129/26";
+
+      # gNB local interface/IP for N3 / NG-U connection to UPF
+      GNB_INTERFACE_NAME_FOR_NGU    = "oai-cn5g";
+      GNB_IPV4_ADDRESS_FOR_NGU      = "192.168.70.129/26";
+
+      # GTP-U port
+      GNB_PORT_FOR_S1U              = 2152;
+    };
+  }
+);
+
+MACRLCs =
+(
+  {
+    tr_s_preference    = "local_L1";
+    tr_n_preference    = "local_RRC";
+    pusch_TargetSNRx10 = 200;
+    pucch_TargetSNRx10 = 200;
+  }
+);
+
+L1s =
+(
+  {
+    tr_n_preference      = "local_mac";
+    prach_dtx_threshold  = 150;
+    pucch0_dtx_threshold = 100;
+    ofdm_offset_divisor  = 8;
+  }
+);
+
+RUs =
+(
+  {
+    local_rf = "yes";
+    nb_tx    = 1;
+    nb_rx    = 1;
+    att_tx   = 0;
+    att_rx   = 0;
+    bands    = [78];
+
+    max_pdschReferenceSignalPower = -27;
+
+    # CHANGED: 75 -> 110. UBX cal offset is 77, so max_rxgain=75 underflowed
+    # to "Actual RX gain: 0.0" -> gNB deaf on UL, can't decode Msg3.
+    # 110 lands the actual RX gain near 33 dB (77 + 33), matching the level
+    # the UE already receives at. Watch the boot log: want ~33, not 0.
+    max_rxgain                    = 110;
+
+    eNB_instances = [0];
+
+    # Selected X310 for gNB.
+    # Detected X310s:
+    # addr=192.168.30.2, serial=327D81E
+    # addr=192.168.40.2, serial=30AF225
+    #
+    # Use only one X310 for this gNB.
+    sdr_addrs = "addr=192.168.30.2";
+  }
+);
+
+security =
+{
+  # preferred ciphering algorithms
+  # valid values: nea0, nea1, nea2, nea3
+  ciphering_algorithms = ( "nea0" );
+
+  # preferred integrity algorithms
+  # valid values: nia0, nia1, nia2, nia3
+  integrity_algorithms = ( "nia2", "nia0" );
+
+  # setting drb_ciphering to "no" disables ciphering for DRBs
+  # setting drb_integrity to "no" disables integrity for DRBs
+  drb_ciphering = "yes";
+  drb_integrity = "no";
+};
+
+log_config :
+{
+  global_log_level = "info";
+  hw_log_level     = "info";
+  phy_log_level    = "info";
+  mac_log_level    = "info";
+  rlc_log_level    = "info";
+  pdcp_log_level   = "info";
+  rrc_log_level    = "info";
+};
+X310_CONFIG
+  if [ -f "$CONF" ] && cmp -s "$tmp" "$CONF"; then
+    echo "x310.conf already matches the supplied configuration."
+    exit 0
+  fi
+  if [ -e "$CONF" ]; then
+    sudo cp -a "$CONF" "$CONF.bak.$(date +%Y%m%d-%H%M%S)" || exit 1
+  fi
+  sudo install -m 0644 "$tmp" "$CONF" && echo "Installed $CONF"
+)
+```
+
+</details>
+
+### 3.1 Verify the configuration — gNB-T1
+
+```bash
+CONF=/opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf
+ls -l "$CONF"
+grep -E '^[[:space:]]*(sdr_addrs|prach_dtx_threshold|max_rxgain|min_rxtxtime|absoluteFrequencySSB|dl_carrierBandwidth|GNB_IPV4_ADDRESS_FOR_NG_AMF|GNB_IPV4_ADDRESS_FOR_NGU)[[:space:]]*=' "$CONF"
+```
+
+Check the following settings (among the output):
+
+| Setting | Expected file value |
+| --- | --- |
+| `sdr_addrs` | `"addr=192.168.30.2"` |
+| `min_rxtxtime` | `6` |
+| `prach_dtx_threshold` | `150` |
+| `max_rxgain` | `110` |
+| `dl_carrierBandwidth` | `51` |
+| `absoluteFrequencySSB` | `636672` |
+| gNB N2/N3 address | `192.168.70.129/26` |
+
+The gNB launch command in Step 5 intentionally overrides the file's `max_rxgain` value of 110 with 90. Do not change the file or launch arguments for this baseline unless instructed by the workshop operator.
+
+## Step 4 — Start the OAI 5G Core
+
+The 5G Core must be running before starting the gNB and UE. It handles network access, authentication, PDU session establishment and user data forwarding.
+
+### 4.1 Start the core — gNB-T1
+
+```bash
+cd /opt/oai-cn5g && docker compose up -d
+```
+
+The `-d` option starts the core containers in the background. This allows the gNB to be launched from the same terminal once the core is ready.
+
+### 4.2 Verify core services — gNB-T1
+
+```bash
+cd /opt/oai-cn5g && docker compose ps
+```
+
+Wait for the required services, including `oai-amf`, `oai-smf`, `oai-upf` and `oai-ext-dn`, to be running. Services with configured health checks should be healthy. Also check the authentication, subscriber database and other services required by the supplied Compose deployment.
+
+If any services are restarting or unhealthy, inspect the logs before starting the gNB:
+
+```bash
+cd /opt/oai-cn5g && docker compose logs --tail=80
+```
+
+### 4.3 Verify the gNB core-facing interface — gNB-T2
+
+Open a second terminal on the gNB desktop.
+
+```bash
+ip -br addr show oai-cn5g
+docker inspect oai-amf --format='{{range $name, $net := .NetworkSettings.Networks}}{{printf "%s: %s\n" $name $net.IPAddress}}{{end}}'
+ip route get 192.168.70.132
+```
+
+Verify that the gNB interface and AMF address match the settings in Step 3. The expected gNB IPv4 is `192.168.70.129/26` and the AMF IPv4 is `192.168.70.132`. If the named interface is absent or the addresses differ, consult the testbed operator rather than guessing replacement addresses.
+
+**Checkpoint:** The core services are running and the gNB has a valid path to the AMF.
+
+## Step 5 — Start the OAI gNB
+
+The gNB starts the base station software, initializes its USRP X310, connects to the 5G core over N2 and begins transmitting the 5G NR synchronization signals.
+
+In **gNB-T1**, create a local results directory for the gNB log:
+
+```bash
+mkdir -p "$HOME/oai-baseline-results"
+```
+
+Choose **one** launch command below. Both use the same baseline configuration and parameters. Leave the process running for the remainder of the experiment.
+
+### Option A — Without XForms scope (recommended for baseline)
+
+```bash
+cd /opt/openairinterface5g/cmake_targets/ran_build/build && \
+  sudo stdbuf -oL -eL ./nr-softmodem \
+  -O ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf \
+  --usrp-tx-thread-config 0 -E --continuous-tx \
+  '--gNBs.[0].min_rxtxtime' 6 '--RUs.[0].max_rxgain' 90 \
+  2>&1 | tee "$HOME/oai-baseline-results/gnb.log"
+```
+
+### Option B — With XForms scope (optional visualization)
+
+```bash
+cd /opt/openairinterface5g/cmake_targets/ran_build/build && \
+  sudo stdbuf -oL -eL ./nr-softmodem -d \
+  -O ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf \
+  --usrp-tx-thread-config 0 -E --continuous-tx \
+  '--gNBs.[0].min_rxtxtime' 6 '--RUs.[0].max_rxgain' 90 \
+  2>&1 | tee "$HOME/oai-baseline-results/gnb.log"
+```
+
+The `-d` option enables the XForms scope when supported by the installed OAI build. The scope can help visualize radio-layer measurements; it is not required for connectivity. Use the headless command if the display is unavailable.
+
+### What the gNB command does
+
+| Argument | Purpose |
+| --- | --- |
+| `-O` | Loads the supplied gNB configuration. |
+| `--usrp-tx-thread-config 0` | Selects the workshop's USRP TX threading configuration. |
+| `-E` | Uses the OAI three-quarter sampling option for this build/configuration. |
+| `--continuous-tx` | Enables continuous TX operation in the radio processing path. |
+| `--gNBs.[0].min_rxtxtime 6` | Sets the minimum RX/TX timing parameter for scheduling. |
+| `--RUs.[0].max_rxgain 90` | Overrides the gNB receive gain setting in `x310.conf` for this run. |
+| `stdbuf -oL -eL` and `tee` | Show terminal logs while saving them to a file. |
+
+### Verify gNB startup
+
+Watch the logs in gNB-T1. Look for the following indicators (exact wording may vary by OAI build):
+
+- Successful UHD initialization of the assigned X310 at `192.168.30.2`.
+- `Received NGSetupResponse from AMF` (or equivalent successful NG setup indication).
+- Advancing `Frame.Slot` values or periodic MAC statistics, indicating ongoing radio processing.
+- No persistent fatal errors or radio streaming failures.
+
+Optional check in **gNB-T2**:
+
+```bash
+grep -Ei 'NGSetupResponse|NG.?Setup|Frame\.Slot|Actual RX gain' "$HOME/oai-baseline-results/gnb.log" | tail -20
+```
+
+**Checkpoint:** The gNB is connected to the core and is running. Do not start the UE until this is confirmed. A successful NG setup alone does not prove that a UE is attached.
+
+## Step 6 — Start the OAI UE
+
+The UE uses its own X310 to detect the gNB signal, synchronize with the cell, perform random access, register with the core and obtain an IP address.
+
+In **UE-T1**, create the results directory:
+
+```bash
+mkdir -p "$HOME/oai-baseline-results"
+```
+
+Choose **one** of the following commands. Leave the UE running after successful registration.
+
+### Option A — Without XForms scope (recommended for baseline)
+
+```bash
+cd ~/openairinterface5g/cmake_targets/ran_build/build && \
+  ./nr-uesoftmodem -r 51 --numerology 1 --band 78 \
+  -C 3550080000 --ssb 186 --ue-fo-compensation -E \
+  --usrp-args "addr=192.168.40.2" \
+  --uicc0.imsi 001010000000001 --ue-rxgain 100 \
+  2>&1 | tee "$HOME/oai-baseline-results/ue.log"
+```
+
+### Option B — With XForms scope (optional visualization)
+
+```bash
+cd ~/openairinterface5g/cmake_targets/ran_build/build && \
+  ./nr-uesoftmodem -d -r 51 --numerology 1 --band 78 \
+  -C 3550080000 --ssb 186 --ue-fo-compensation -E \
+  --usrp-args "addr=192.168.40.2" \
+  --uicc0.imsi 001010000000001 --ue-rxgain 100 \
+  2>&1 | tee "$HOME/oai-baseline-results/ue.log"
+```
+
+### What the UE command does
+
+| Argument | Purpose |
+| --- | --- |
+| `-r 51` | Configures 51 resource blocks. |
+| `--numerology 1` | Selects 30 kHz subcarrier spacing. |
+| `--band 78` | Selects NR band n78. |
+| `-C 3550080000` | Configures the UE carrier frequency in Hz. |
+| `--ssb 186` | Configures the SSB offset for synchronization. |
+| `--ue-fo-compensation` | Enables UE frequency-offset compensation. |
+| `-E` | Matches the gNB sampling configuration. |
+| `--usrp-args` | Selects the UE's assigned X310. |
+| `--uicc0.imsi` | Sets the UE's preconfigured subscriber identity. |
+| `--ue-rxgain 100` | Sets the baseline UE receive gain parameter. |
+
+### Verify the UE connection stages
+
+| Stage | What happens | Indicators to look for |
+| --- | --- | --- |
+| 1. Cell synchronization | UE finds the gNB and aligns timing/frequency. | `Initial sync successful` or `UE synchronized` |
+| 2. System information | UE decodes cell information needed for access. | `SIB1 decoded` |
+| 3. Random access | UE sends a PRACH preamble and completes the access procedure. | PRACH followed by successful random access; PRACH scheduling alone is not success. |
+| 4. RRC establishment | UE and gNB establish the radio control connection. | RRC setup/connected indication |
+| 5. Registration | The core authenticates and accepts the UE. | `Registration Accept` or equivalent registration success |
+| 6. PDU session | The core establishes a data session and assigns the UE an IP address. | `PDU Session Establishment Accept` and an IPv4 address on `oaitun_ue1` |
+
+The exact messages vary by build; use the actual tunnel and end-to-end ping in Step 7 as the decisive user-plane checks.
+
+Optional check in **UE-T2** (open a second terminal on the UE desktop):
+
+```bash
+grep -Ei 'sync successful|UE synchronized|SIB1|random access|RRCSetup|Registration Accept|PDU Session Establishment Accept|oaitun_ue1' "$HOME/oai-baseline-results/ue.log" | tail -30
+```
+
+**Checkpoint:** UE registration and PDU session establishment succeed. Keep both softmodems running. Do not start a second UE instance.
+
+## Step 7 — Verify the PDU session and IP connectivity
+
+### 7.1 Discover the external DN IPv4 address — gNB-T2
+
+```bash
+docker inspect oai-ext-dn --format='{{range $name, $net := .NetworkSettings.Networks}}{{printf "%s: %s\n" $name $net.IPAddress}}{{end}}'
+```
+
+Copy the external DN IPv4 address on the network connected to the UPF's data-network side. A reference address is `192.168.70.135`, but do not assume it is the current address. If multiple addresses are listed and you cannot identify the appropriate one, ask the workshop operator.
+
+### 7.2 Verify the UE tunnel — UE-T2
+
+Check that the required Linux tools exist:
+
+```bash
+command -v ip
+command -v ping
+```
+
+Only if either utility is missing, install the required packages from the UE pod's root shell (or use `sudo` if your account requires it and permits it):
+
+```bash
+apt-get update && apt-get install -y iproute2 iputils-ping
+```
+
+Inspect the tunnel:
+
+```bash
+ip -br addr show oaitun_ue1
+```
+
+Illustrative output:
+
+```text
+oaitun_ue1    UNKNOWN    10.0.0.3/24
+```
+
+The interface should have an IPv4 address. `UNKNOWN` is normal for many virtual tunnel interfaces; it is not by itself an error. If the interface is missing or has no IPv4 address, return to Step 6 and check PDU session establishment.
+
+### 7.3 Set the experiment variables — UE-T2
+
+Run the following block in UE-T2 and enter the DN address copied in Step 7.1. The UE IP is obtained automatically from the tunnel.
+
+```bash
+read -rp "External-DN IPv4 address: " DN_IP
+UE_IP=$(ip -4 -o addr show dev oaitun_ue1 | awk 'NR==1 {split($4,a,"/"); print a[1]}')
+IPERF_PORT=5202
+RESULTS="$HOME/oai-baseline-results/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$RESULTS"
+printf 'UE IPv4: %s\nDN IPv4: %s\niperf3 port: %s\nResults: %s\n' \
+  "$UE_IP" "$DN_IP" "$IPERF_PORT" "$RESULTS" | tee "$RESULTS/session.txt"
+```
+
+Keep using this same UE-T2 terminal for Steps 7–11, because these variables exist in the current shell. If you open a new terminal or reconnect, repeat Step 7.3 and use the appropriate results directory. Do not proceed with an empty UE or DN IP.
+
+### 7.4 Check the route through the 5G tunnel — UE-T2
+
+```bash
+ip -4 route get "$DN_IP" from "$UE_IP" | tee "$RESULTS/route.txt"
+ip -4 rule show
+```
+
+The source-specific route lookup should identify `dev oaitun_ue1`. OAI may use policy routing (for example, a separate route table); a plain route lookup without the UE source address may show a different path. Do not add or replace the pod's default route.
+
+### 7.5 Ping the external data network — UE-T2
+
+```bash
+ping -c 5 -I oaitun_ue1 "$DN_IP" | tee "$RESULTS/ping-initial.txt"
+```
+
+A successful result looks like the following (illustrative, not a guaranteed measurement):
+
+```text
+5 packets transmitted, 5 received, 0% packet loss
+rtt min/avg/max/mdev = 35.000/37.000/39.000/1.400 ms
+```
+
+Run a longer baseline measurement:
+
+```bash
+ping -c 20 -I oaitun_ue1 "$DN_IP" | tee "$RESULTS/ping-baseline.txt"
+```
+
+Record packet loss and minimum, average and maximum round-trip time (RTT). RTT measures the time to reach the DN and receive the reply across the complete path; it is not one-way radio latency.
+
+**Checkpoint:** The UE has a valid tunnel IP, the source-specific route uses `oaitun_ue1`, and the DN responds to ping. Ideally all packets are received; intermittent losses should be investigated and recorded. A successful ping through this interface verifies end-to-end 5G user-plane connectivity, unlike pinging a USRP's Ethernet management address.
+
+## Step 8 — Prepare the iperf3 server and client
+
+`iperf3` generates controlled traffic between endpoints and reports how much data reaches the receiver. TCP is useful for measuring reliable application throughput and retransmissions. UDP allows a controlled offered load and reports jitter and datagram loss.
+
+We will run the **server in `oai-ext-dn`** and the **client in the UE pod**, bound to the UE tunnel IPv4. This placement ensures that the experiment exercises the 5G NR link and UPF rather than the pod management network. Both uplink and downlink use the same server; the `-R` flag reverses the traffic direction.
+
+### 8.1 Check iperf3 on the DN — gNB-T2
+
+```bash
+docker exec oai-ext-dn iperf3 --version
+```
+
+If `iperf3` is not installed and the DN container is Debian/Ubuntu-based, use the following command, if permitted by the workshop operator:
+
+```bash
+docker exec -u 0 oai-ext-dn sh -c 'apt-get update && apt-get install -y iperf3'
+```
+
+If the container is not Debian/Ubuntu-based, has no package manager or cannot access package repositories, ask the operator for the workshop's prepared DN image rather than installing software on the wrong host. Use `iperf3` on both ends, not the incompatible `iperf` (iperf2) binary.
+
+### 8.2 Check iperf3 on the UE — UE-T2
+
+```bash
+iperf3 --version
+```
+
+If it is missing, install it from the UE pod's root shell (or use `sudo` if required):
+
+```bash
+apt-get update && apt-get install -y iperf3
+```
+
+### 8.3 Start the server — gNB-T3
+
+Open a third terminal on the gNB desktop. Run the server in the external DN container:
+
+```bash
+docker exec -it oai-ext-dn iperf3 -s -p 5202
+```
+
+Expected output:
+
+```text
+Server listening on 5202
+```
+
+Keep gNB-T3 open for all throughput experiments. The server supports both TCP and UDP tests. Do not launch an extra server for each test. UDP tests still need the server's TCP control connection.
+
+If the port is already occupied, choose an unused port with the workshop operator (for example, 5203), restart the server on that port and set `IPERF_PORT` to the same value in UE-T2. Do not terminate an unknown process or another participant's server.
+
+### 8.4 Check the client variables — UE-T2
+
+```bash
+printf 'UE=%s DN=%s PORT=%s\n' "$UE_IP" "$DN_IP" "$IPERF_PORT"
+ip -4 route get "$DN_IP" from "$UE_IP"
+```
+
+Proceed only when the variables are nonempty, the port matches gNB-T3 and the route uses `oaitun_ue1`.
+
+## Step 9 — Measure TCP throughput
+
+Run the following commands in **UE-T2**, one at a time. Wait for the test to finish before running the next one. Keep both softmodems and the DN iperf3 server running. The 30-second durations are workshop measurement defaults, not an OAI requirement.
+
+### 9.1 TCP uplink — UE to external DN
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/tcp-uplink.txt"
+```
+
+Traffic direction:
+
+```text
+UE (TCP sender) → gNB → UPF → DN (TCP receiver)
+```
+
+Record the final **receiver** bitrate in Mbit/s and the **sender** retransmission count, if shown. The receiver bitrate is the delivered application-layer throughput.
+
+### 9.2 TCP downlink — external DN to UE
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -R -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/tcp-downlink.txt"
+```
+
+Traffic direction:
+
+```text
+DN (TCP sender) → UPF → gNB → UE (TCP receiver)
+```
+
+`-R` means reverse mode: the UE remains the client, but the DN sends the test data to the UE. The resulting throughput is downlink, not uplink.
+
+### TCP command options
+
+| Option | Meaning |
+| --- | --- |
+| `-c` | Connects to the DN iperf3 server. |
+| `-p` | Selects the server port. |
+| `-B` | Binds the client's local socket address to the UE's PDU session IPv4. |
+| `-R` | Reverses the direction so the server sends the test traffic. |
+| `-t 30` | Runs the test for 30 seconds. |
+| `-i 1` | Prints intermediate statistics every second. |
+
+**Checkpoint:** Both tests complete and display sender/receiver summaries with nonzero delivered throughput. Throughput can fluctuate with RF conditions, TDD allocation, retransmissions and host processing; there is no fixed minimum throughput claimed by this baseline.
+
+## Step 10 — Measure UDP throughput, jitter and packet loss
+
+Unlike TCP, UDP does not retransmit lost application datagrams or automatically reduce the offered rate to match the path capacity. Start with a modest offered load of 1 Mbit/s to characterize the baseline. The 1000-byte datagram payload is chosen as a conservative starting size to reduce fragmentation risk.
+
+Run each test separately in **UE-T2**.
+
+### 10.1 UDP uplink at 1 Mbit/s
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -u -b 1M -l 1000 -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/udp-uplink-1M.txt"
+```
+
+### 10.2 UDP downlink at 1 Mbit/s
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -u -R -b 1M -l 1000 -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/udp-downlink-1M.txt"
+```
+
+### 10.3 Optional controlled-load experiment: increase to 2 Mbit/s
+
+If the 1 Mbit/s tests complete successfully, repeat at 2 Mbit/s. Keep all radio settings unchanged so that the offered traffic rate is the only intentionally changed experimental variable.
+
+**UDP uplink:**
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -u -b 2M -l 1000 -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/udp-uplink-2M.txt"
+```
+
+**UDP downlink:**
+
+```bash
+iperf3 -c "$DN_IP" -p "$IPERF_PORT" -B "$UE_IP" -u -R -b 2M -l 1000 -t 30 -i 1 \
+  2>&1 | tee "$RESULTS/udp-downlink-2M.txt"
+```
+
+| Additional option | Meaning |
+| --- | --- |
+| `-u` | Generates UDP traffic instead of TCP. |
+| `-b 1M` / `-b 2M` | Sets the target sending bitrate to 1 / 2 Mbit/s. |
+| `-l 1000` | Sets the UDP application datagram payload length to 1000 bytes. |
+
+For each test, read the final **receiver** summary to record:
+
+- **Received bitrate:** actual delivered UDP throughput in Mbit/s.
+- **Jitter:** variation in packet arrival timing, in milliseconds; it is not RTT or absolute latency.
+- **Lost/total datagrams and loss percentage:** how many UDP datagrams did not reach the receiver.
+
+The sender's target rate is not the same as the receiver's measured throughput. For example, a 1 Mbit/s offered load with 0.9 Mbit/s received and nonzero loss may indicate that some traffic was not delivered. Higher offered load does not necessarily produce higher delivered throughput.
+
+**Checkpoint:** UDP tests complete in both directions and the receiver summaries report bitrate, jitter and packet loss. Record any losses rather than hiding unsuccessful measurements.
+
+## Step 11 — Save and interpret experiment results
+
+### 11.1 Confirm connectivity after traffic tests — UE-T2
+
+```bash
+ping -c 5 -I oaitun_ue1 "$DN_IP" | tee "$RESULTS/ping-final.txt"
+```
+
+This verifies that the PDU session is still usable after throughput testing.
+
+### 11.2 Inspect the collected results — UE-T2
+
+```bash
+ls -lh "$RESULTS"
+grep -E 'packets transmitted|rtt min/avg/max' "$RESULTS/ping-baseline.txt"
+grep -E '[[:space:]](sender|receiver)[[:space:]]*$' "$RESULTS"/tcp-*.txt "$RESULTS"/udp-*.txt
+```
+
+If a result file does not contain sender/receiver summaries, open the file and check for an error or an interrupted test. Do not interpret an incomplete result as a valid zero-throughput measurement.
+
+### 11.3 Record the measurements
+
+Fill this table using your actual terminal output. Use a dash for metrics not reported by that test.
+
+| Test | Offered load | Receiver throughput (Mbit/s) | RTT average (ms) | Jitter (ms) | Loss (%) | TCP retransmissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ping baseline (20 packets) | — | — | | — | | — |
+| TCP uplink | TCP-controlled | | — | — | — | |
+| TCP downlink | TCP-controlled | | — | — | — | |
+| UDP uplink | 1 Mbit/s | | — | | | — |
+| UDP downlink | 1 Mbit/s | | — | | | — |
+| UDP uplink (optional) | 2 Mbit/s | | — | | | — |
+| UDP downlink (optional) | 2 Mbit/s | | — | | | — |
+
+For repeatable research measurements, repeat the same test three times (or more) using identical settings and record each trial separately. Use a new results directory for each complete run so that files are not overwritten. Record the actual image/build versions, radio assignments, gain settings and experimental conditions. Compare average results and variability rather than selecting only the best interval.
+
+### 11.4 Preserve configuration and core logs — gNB-T2
+
+```bash
+mkdir -p "$HOME/oai-baseline-results"
+cp /opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf \
+  "$HOME/oai-baseline-results/x310.conf"
+cd /opt/oai-cn5g && docker compose ps > "$HOME/oai-baseline-results/core-status.txt"
+cd /opt/oai-cn5g && docker compose logs --no-color --tail=300 > "$HOME/oai-baseline-results/core.log"
+```
+
+The gNB and UE softmodem logs are being written to `~/oai-baseline-results/gnb.log` and `~/oai-baseline-results/ue.log` on their respective pods. The ping and throughput logs are in the timestamped UE results subdirectory.
+
+### 11.5 Save results to your persistent workspace
+
+Copy the `oai-baseline-results` directory from **each** pod to your designated UnionLabs persistent workspace, or download the result files to your local computer using the available workshop file-transfer method. Do not assume that a container's home directory will persist after releasing the pod.
+
+Optional: after stopping the softmodems in Step 12, package each pod's local results into a single archive by running this command separately in gNB-T2 and UE-T2:
+
+```bash
+ARCHIVE="$HOME/oai-baseline-$(hostname)-$(date +%Y%m%d-%H%M%S).tar.gz"
+tar -czf "$ARCHIVE" -C "$HOME" oai-baseline-results
+ls -lh "$ARCHIVE"
+```
+
+Save the archives before releasing the pods. Review logs for subscriber information and testbed-specific network details before publishing them to a public repository. Do not commit private authentication material or participant data.
+
+### 11.6 Understand what the baseline demonstrates
+
+- Successful cell synchronization shows the UE can receive and detect the gNB signal.
+- Successful registration shows that the radio control connection and core subscriber access procedure are functioning.
+- A PDU session and successful tunnel-bound ping show that the end-to-end user plane is operational.
+- TCP throughput shows delivered reliable data performance in each direction; UDP throughput, jitter and loss show how the network responds to a controlled offered load.
+- Uplink and downlink performance may differ because of TDD slot allocation, RF conditions, scheduling and host/radio processing. These application measurements alone do not determine the specific cause of a performance limitation.
+
+## Step 12 — Stop the experiment and release resources
+
+After collecting the results, stop the processes in the following order. Do not release either pod before saving its results.
+
+1. **UE-T2:** Ensure that all iperf3 client tests have completed. If a client is still running, press **Ctrl+C**.
+2. **gNB-T3:** Press **Ctrl+C** to stop the iperf3 server you started. Do not stop unrelated server processes.
+3. **UE-T1:** Press **Ctrl+C** to stop `nr-uesoftmodem` and release its radio.
+4. **gNB-T1:** Press **Ctrl+C** to stop `nr-softmodem` and release the gNB radio.
+5. **gNB-T2:** If you started a dedicated core for your experiment, stop it using the command below. Do not stop a shared core or remove shared volumes.
+
+```bash
+cd /opt/oai-cn5g && docker compose down
+```
+
+Verify that your dedicated core has stopped:
+
+```bash
+cd /opt/oai-cn5g && docker compose ps
+```
+
+6. Save or archive the final logs from both pods as described in Step 11.
+7. Return to the UnionLabs portal and release/disconnect your UE and gNB experiment sessions using the available session controls. Verify that the sessions are no longer active.
+
+> Do not use `docker compose down -v`, global process-kill commands, or host network reconfiguration as part of normal cleanup. Those actions may remove persistent data or interfere with other experiments.
+
+## Troubleshooting
+
+Use the following checks in order. Preserve the baseline settings until you have identified the failing stage.
+
+| Symptom | Likely area to inspect | Recommended action |
+| --- | --- | --- |
+| Container fails to start | UnionLabs session or image assignment | Verify the server is online and the correct image/tag is selected. Contact the operator if the session remains pending. |
+| X310 not detected or UHD initialization fails | Radio assignment, Ethernet link, another process using the SDR | Confirm the expected IP and serial in Step 2; ask the operator to check link/ownership. |
+| Core service unhealthy | Core dependency, database or container networking | Run `docker compose ps` and inspect service logs; do not start the gNB until resolved. |
+| No NG setup response | gNB-to-AMF N2 connection | Verify the gNB interface/address, AMF address, core logs and SCTP reachability/configuration. |
+| Repeated synchronization failures | Frequency, RF connection or signal quality | Verify the exact UE carrier frequency, band, SSB offset, sample configuration and correct radio; ask the operator to check RF levels. |
+| SIB1 decoded but PRACH/RRC fails | Uplink reception or random access | Inspect gNB/UE logs, `min_rxtxtime`, PRACH detection and effective RX gain. Do not randomly change gain or thresholds. |
+| Registration rejected | Subscriber/core configuration | Confirm IMSI `001010000000001`, PLMN `001/01`, test subscriber credentials and core authentication logs with the operator. |
+| No `oaitun_ue1` or no IPv4 | PDU session not established or insufficient privileges | Verify NAS/PDU session logs and UE container tunnel permissions. |
+| Tunnel exists but DN ping fails | Source routing, UPF/DN path or RF user plane | Confirm actual DN address, UE source-specific route, UPF state and radio stability. |
+| iperf3 connection refused | Server not listening or wrong port | Confirm gNB-T3 has the DN server listening on the same port used by UE-T2. |
+| UDP test cannot connect | iperf3 TCP control or UDP path unavailable | Verify the server, TCP control connection, port and allowed traffic in the testbed. |
+| TCP/UDP throughput intermittent or low | RF link, scheduler, host processing or transport | Check both softmodem logs for RF/PHY errors, repeat at a lower UDP rate and preserve the logs. |
+| XForms window unavailable | Graphical display or build support | Stop that softmodem instance and use the corresponding command without `-d`. |
+
+### Core diagnostics — gNB-T2
+
+```bash
+cd /opt/oai-cn5g && docker compose ps
+docker logs --tail 80 oai-amf
+docker logs --tail 80 oai-smf
+docker logs --tail 80 oai-upf
+ip -br addr show oai-cn5g
+```
+
+### gNB radio and connection logs — gNB-T2
+
+```bash
+grep -Ei 'error|fatal|overflow|underflow|late|PRACH|NGSetup|Actual RX gain' \
+  "$HOME/oai-baseline-results/gnb.log" | tail -40
+```
+
+### UE synchronization and session logs — UE-T2
+
+```bash
+grep -Ei 'error|fatal|sync|SIB1|PRACH|RRC|Registration|PDU Session' \
+  "$HOME/oai-baseline-results/ue.log" | tail -40
+```
+
+### UE routing diagnostics — UE-T2
+
+```bash
+ip -br addr show oaitun_ue1
+ip -4 rule show
+ip -4 route show table all
+ip -4 route get "$DN_IP" from "$UE_IP"
+```
+
+If the UE uses a different source-specific routing table, inspect the actual rules rather than assuming a fixed table number. Do not manually change routes in a shared or managed pod without operator approval.
+
+### Restarting after a failed run
+
+Stop the UE first and then the gNB if a radio/configuration restart is required. Confirm the correct baseline configuration and core health, restart the gNB, wait for NG setup, then restart the UE. Re-discover the DN and UE addresses and recreate the experiment variables before testing traffic again. Restart the dedicated core only if necessary and authorized.
+
+## Completion checklist
+
+- [ ] Both UnionLabs pods are running on the correct servers.
+- [ ] Two distinct X310 radios are verified and assigned correctly.
+- [ ] The supplied `x310.conf` is installed and checked.
+- [ ] The 5G core services are running and ready.
+- [ ] The gNB initializes its radio and completes NG setup with the AMF.
+- [ ] The UE synchronizes, performs random access and registers with the core.
+- [ ] The UE establishes a PDU session and has an IPv4 address on `oaitun_ue1`.
+- [ ] The source-specific route and tunnel-bound ping verify the 5G user plane.
+- [ ] TCP uplink and downlink tests complete and results are recorded.
+- [ ] UDP uplink and downlink tests at 1 Mbit/s complete and results are recorded.
+- [ ] Final connectivity check succeeds and logs/configuration are saved.
+- [ ] Softmodems, dedicated core and experiment sessions are safely stopped/released.
+
+Once these checks pass, the OAI 5G NR SA baseline is established and characterized. It can serve as the reference for subsequent monitoring, RAN-control and wireless research experiments.
+
+## References
+
+- [OpenAirInterface RAN](https://openairinterface.org/ran/)
+- [OpenAirInterface Core Network](https://openairinterface.org/core-network/)
+- [ESnet iperf3 — command reference](https://software.es.net/iperf/invoking.html)
+- [Workshop gNB configuration — x310.conf](./x310.conf)
+
+The container assignments, configuration and softmodem launch arguments are taken from the supplied workshop gNB and UE quick guides. The ping and throughput measurement procedure, logging, checkpoints and troubleshooting extend those guides. The example addresses and output are illustrative; follow the runtime checks on your assigned testbed.
