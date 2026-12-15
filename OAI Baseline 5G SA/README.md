@@ -138,12 +138,6 @@ Downlink (DL): external DN → UPF → gNB → UE
 > [!IMPORTANT]
 > This is a controlled laboratory experiment. Band n78 is not generally license-free. Run the softmodems only on the testbed's authorized RF setup (for example, an approved shielded or properly attenuated conducted setup, or an authorized over-the-air setup). Do not transmit on an unapproved frequency or connect two RF transmit ports directly without suitable attenuation and operator approval. The supplied core/security settings are for the isolated workshop, not a production or public cellular network.
 
-### Hardware and container assignments
-
-| Role | Container image | Tag | Server | SDR address | Reference serial |
-| --- | --- | --- | --- | --- | --- | --- |
-| gNB + 5G Core | `UB-OAI5G-gNB` | `v1` | PowerEdge R760xs-UB-OAI5G-Server | `192.168.30.2` | `327D81E` |
-| UE | `UB-OAI5G-UE` | `latest` | Dell Precision 7920-Desktop Server | `192.168.40.2` | `30AF225` |
 
 ### Baseline 5G NR parameters
 
@@ -225,53 +219,17 @@ Run package installation commands only inside your assigned remote pods. The com
 Check the required tools:
 
 ```bash
-command -v ip ping ps stdbuf tee uhd_find_devices uhd_usrp_probe docker
-docker compose version
-```
-
-If any of the standard networking or process utilities are missing, install the following packages:
-
-```bash
 apt-get update
-apt-get install -y iproute2 iputils-ping procps coreutils
+apt-get install -y iproute2 iputils-ping iperf3
 ```
-
-Verify the tools again:
-
-```bash
-command -v ip ping ps stdbuf tee uhd_find_devices uhd_usrp_probe docker
-docker compose version
-```
-
-Verify the supplied gNB executable:
-
-```bash
-ls -l /opt/openairinterface5g/cmake_targets/ran_build/build/nr-softmodem
-```
-
-The iperf3 server runs inside `oai-ext-dn`, not directly in the gNB pod. Its dependencies are checked in Step 4.4 immediately after the core starts and before launching the gNB.
 
 #### UE side — UE-T1
 
 Check the required tools:
 
 ```bash
-command -v ip ping iperf3 tee uhd_find_devices uhd_usrp_probe
-```
-
-If any standard networking or traffic-generation tools are missing, install all required UE utilities now:
-
-```bash
 apt-get update
-apt-get install -y iproute2 iputils-ping iperf3 coreutils
-```
-
-Verify the tools and the supplied UE executable:
-
-```bash
-command -v ip ping iperf3 tee uhd_find_devices uhd_usrp_probe
-iperf3 --version
-ls -l ~/openairinterface5g/cmake_targets/ran_build/build/nr-uesoftmodem
+apt-get install -y iproute2 iputils-ping iperf3
 ```
 
 | Package | Purpose |
@@ -718,37 +676,9 @@ Open a second terminal on the gNB desktop.
 ```bash
 ip -br addr show oai-cn5g
 docker inspect oai-amf --format='{{range $name, $net := .NetworkSettings.Networks}}{{printf "%s: %s\n" $name $net.IPAddress}}{{end}}'
-ip route get 192.168.70.132
 ```
 
-Verify that the gNB interface and AMF address match the settings in Step 3. The expected gNB IPv4 is `192.168.70.129/26` and the AMF IPv4 is `192.168.70.132`. If the named interface is absent or the addresses differ, consult the testbed operator rather than guessing replacement addresses.
-
-### 4.4 Verify and prepare the external DN packages — gNB-T2
-
-Now that the core is running, check the utilities inside the `oai-ext-dn` container, before starting the gNB or UE:
-
-```bash
-docker exec oai-ext-dn sh -c 'command -v iperf3; command -v ps; command -v ss'
-docker exec oai-ext-dn iperf3 --version
-```
-
-If any of these tools are missing, and the workshop operator permits package installation in the Debian/Ubuntu-based DN container, run:
-
-```bash
-docker exec -u 0 oai-ext-dn apt-get update
-docker exec -u 0 oai-ext-dn apt-get install -y iperf3 procps iproute2
-```
-
-Verify again:
-
-```bash
-docker exec oai-ext-dn sh -c 'command -v iperf3; command -v ps; command -v ss'
-docker exec oai-ext-dn iperf3 --version
-```
-
-If the DN image has no `apt-get`, lacks package repository access, or installation is not permitted, contact the operator for a prepared DN image. Do not install these packages on an unrelated host. Do not start an additional iperf3 server yet; Step 8 checks and reuses an existing server if available.
-
-**Checkpoint:** The core services are running, the gNB has a valid path to the AMF, and the DN traffic-generation and diagnostic tools are available.
+Verify that the gNB interface and AMF address match the settings in Step 3. 
 
 ## Step 5 — Start the OAI gNB
 
@@ -797,21 +727,6 @@ The `-d` option enables the XForms scope when supported by the installed OAI bui
 | `--gNBs.[0].min_rxtxtime 6` | Sets the minimum RX/TX timing parameter for scheduling. |
 | `--RUs.[0].max_rxgain 90` | Overrides the gNB receive gain setting in `x310.conf` for this run. |
 | `stdbuf -oL -eL` and `tee` | Show terminal logs while saving them to a file. |
-
-### Verify gNB startup
-
-Watch the logs in gNB-T1. Look for the following indicators (exact wording may vary by OAI build):
-
-- Successful UHD initialization of the assigned X310 at `192.168.30.2`.
-- `Received NGSetupResponse from AMF` (or equivalent successful NG setup indication).
-- Advancing `Frame.Slot` values or periodic MAC statistics, indicating ongoing radio processing.
-- No persistent fatal errors or radio streaming failures.
-
-Optional check in **gNB-T2**:
-
-```bash
-grep -Ei 'NGSetupResponse|NG.?Setup|Frame\.Slot|Actual RX gain' "$HOME/oai-baseline-results/gnb.log" | tail -20
-```
 
 **Checkpoint:** The gNB is connected to the core and is running. Do not start the UE until this is confirmed. A successful NG setup alone does not prove that a UE is attached.
 
@@ -877,17 +792,11 @@ cd ~/openairinterface5g/cmake_targets/ran_build/build && \
 
 The exact messages vary by build; use the actual tunnel and end-to-end ping in Step 7 as the decisive user-plane checks.
 
-Optional check in **UE-T2** (open a second terminal on the UE desktop):
-
-```bash
-grep -Ei 'sync successful|UE synchronized|SIB1|random access|RRCSetup|Registration Accept|PDU Session Establishment Accept|oaitun_ue1' "$HOME/oai-baseline-results/ue.log" | tail -30
-```
-
 **Checkpoint:** UE registration and PDU session establishment succeed. Keep both softmodems running. Do not start a second UE instance.
 
 ## Step 7 — Verify the PDU session and IP connectivity
 
-Keep the gNB and UE softmodems running in **gNB-T1** and **UE-T1**. Open a separate terminal on each desktop for the following checks. Perform all checks manually; no shell variables need to be configured.
+Keep the gNB and UE softmodems running in **gNB-T1** and **UE-T1**. Open a separate terminal on each desktop for the following checks. Perform all checks manually.
 
 ### 7.1 Check the UE network interfaces — UE-T2
 
@@ -931,6 +840,7 @@ Using the UE and DN addresses obtained above, run:
 ```bash
 ip route get 192.168.70.135 from 10.0.0.2
 ```
+Make sure that the UE and DN address are correct, it's just an example.
 
 The route should contain `dev oaitun_ue1`. This confirms that Linux selects the UE tunnel for traffic from the PDU session address to the DN.
 
@@ -980,11 +890,7 @@ If successful, the server listens on the default TCP port `5201`. Leave this ter
 
 If the command reports `Address already in use`, an existing server may already be listening. Open or switch to **gNB-T2** and check the existing processes:
 
-```bash
-docker exec -it oai-ext-dn ps aux | grep iperf3
-```
 
-In the reference experiment, the server was already running in daemon mode (`iperf3 -s -D`, PID 11). This is an example of an existing process, not a command you need to run again. The actual PID may differ.
 
 Verify the TCP listening port in **gNB-T2**:
 
@@ -1085,24 +991,6 @@ Unlike TCP, UDP does not retransmit lost application datagrams or automatically 
 
 ### 10.1 Verify the iperf3 server — gNB side (gNB-T2 / gNB-T3)
 
-Reuse the same iperf3 server from Step 8. No separate UDP server is required. Check the running process and TCP control port:
-
-```bash
-docker exec -it oai-ext-dn ps aux | grep iperf3
-```
-
-```bash
-docker exec -it oai-ext-dn ss -lntp | grep iperf3
-```
-
-Confirm that the server is listening on port `5201`. If it is not running and the port is free, start it in **gNB-T3** and leave the terminal open:
-
-```bash
-docker exec -it oai-ext-dn iperf3 -s
-```
-
-UDP tests still use a TCP control connection to the iperf3 server; do not add `-u` to the server command. The UDP data sockets are created during the test.
-
 Confirm the external DN IP address in **gNB-T2**:
 
 ```bash
@@ -1175,70 +1063,8 @@ The sender's target rate is not the same as the receiver's measured throughput. 
 
 **Checkpoint:** UDP tests complete in both directions and the receiver summaries report bitrate, jitter and packet loss. Record any losses rather than hiding unsuccessful measurements.
 
-## Step 11 — Save and interpret experiment results
 
-### 11.1 Confirm connectivity after traffic tests — UE-T2
-
-```bash
-ping -c 5 -I oaitun_ue1 192.168.70.135
-```
-
-This verifies that the PDU session is still usable after throughput testing.
-
-### 11.2 Save the terminal results manually — UE-T2
-
-Copy the ping and iperf3 output from the UE terminal into a text file or the measurement table below. Save the output of each test before starting the next one, including both the sender and receiver summaries. You can create a directory for the result files using:
-
-```bash
-mkdir -p ~/oai-baseline-results/traffic
-```
-
-Use your preferred text editor to save the outputs in that directory, with descriptive names such as `ping-baseline.txt`, `tcp-uplink.txt`, `tcp-downlink.txt`, `udp-uplink-1M.txt` and `udp-downlink-1M.txt`. Record the actual UE IP, DN IP and port used in each experiment.
-
-If a test does not contain its final summary, check for an error or interrupted run. Do not interpret an incomplete result as a valid zero-throughput measurement.
-
-### 11.3 Record the measurements
-
-Fill this table using your actual terminal output. Use a dash for metrics not reported by that test.
-
-| Test | Offered load | Receiver throughput (Mbit/s) | RTT average (ms) | Jitter (ms) | Loss (%) | TCP retransmissions |
-| --- | --- | --- | --- | --- | --- | --- |
-| Ping baseline (20 packets) | — | — | | — | | — |
-| TCP uplink | TCP-controlled | | — | — | — | |
-| TCP downlink | TCP-controlled | | — | — | — | |
-| UDP uplink | 1 Mbit/s | | — | | | — |
-| UDP downlink | 1 Mbit/s | | — | | | — |
-| UDP uplink (optional) | 2 Mbit/s | | — | | | — |
-| UDP downlink (optional) | 2 Mbit/s | | — | | | — |
-
-For repeatable research measurements, repeat the same test three times (or more) using identical settings and record each trial separately. Save each complete run in a separately named folder or use distinct filenames so that previous results are not overwritten. Record the actual image/build versions, radio assignments, gain settings and experimental conditions. Compare average results and variability rather than selecting only the best interval.
-
-### 11.4 Preserve configuration and core logs — gNB-T2
-
-```bash
-mkdir -p "$HOME/oai-baseline-results"
-cp /opt/openairinterface5g/targets/PROJECTS/GENERIC-NR-5GC/CONF/x310.conf \
-  "$HOME/oai-baseline-results/x310.conf"
-cd /opt/oai-cn5g && docker compose ps > "$HOME/oai-baseline-results/core-status.txt"
-cd /opt/oai-cn5g && docker compose logs --no-color --tail=300 > "$HOME/oai-baseline-results/core.log"
-```
-
-The gNB and UE softmodem logs are being written to `~/oai-baseline-results/gnb.log` and `~/oai-baseline-results/ue.log` on their respective pods. The ping and throughput outputs are saved manually in the UE results directory as described in Step 11.2.
-
-### 11.5 Save results to your persistent workspace
-
-Copy the `oai-baseline-results` directory from **each** pod to your designated UnionLabs persistent workspace, or download the result files to your local computer using the available workshop file-transfer method. Do not assume that a container's home directory will persist after releasing the pod.
-
-Optional: after stopping the softmodems in Step 12, package each pod's local results into a single archive by running this command separately in gNB-T2 and UE-T2:
-
-```bash
-tar -czf ~/oai-baseline-results.tar.gz -C ~ oai-baseline-results
-ls -lh ~/oai-baseline-results.tar.gz
-```
-
-Save the archives from each pod with different filenames (for example, `gnb-results.tar.gz` and `ue-results.tar.gz`) before releasing the pods. Rename or move any earlier archive before repeating this command so it is not overwritten. Review logs for subscriber information and testbed-specific network details before publishing them to a public repository. Do not commit private authentication material or participant data.
-
-### 11.6 Understand what the baseline demonstrates
+### 10.7 Understand what the baseline demonstrates
 
 - Successful cell synchronization shows the UE can receive and detect the gNB signal.
 - Successful registration shows that the radio control connection and core subscriber access procedure are functioning.
@@ -1260,14 +1086,7 @@ After collecting the results, stop the processes in the following order. Do not 
 cd /opt/oai-cn5g && docker compose down
 ```
 
-Verify that your dedicated core has stopped:
-
-```bash
-cd /opt/oai-cn5g && docker compose ps
-```
-
-6. Save or archive the final logs from both pods as described in Step 11.
-7. Return to the UnionLabs portal and release/disconnect your UE and gNB experiment sessions using the available session controls. Verify that the sessions are no longer active.
+6. Return to the UnionLabs portal and release/disconnect your UE and gNB experiment sessions using the available session controls. Verify that the sessions are no longer active.
 
 > Do not use `docker compose down -v`, global process-kill commands, or host network reconfiguration as part of normal cleanup. Those actions may remove persistent data or interfere with other experiments.
 
@@ -1291,40 +1110,6 @@ Use the following checks in order. Preserve the baseline settings until you have
 | TCP/UDP throughput intermittent or low | RF link, scheduler, host processing or transport | Check both softmodem logs for RF/PHY errors, repeat at a lower UDP rate and preserve the logs. |
 | XForms window unavailable | Graphical display or build support | Stop that softmodem instance and use the corresponding command without `-d`. |
 
-### Core diagnostics — gNB-T2
-
-```bash
-cd /opt/oai-cn5g && docker compose ps
-docker logs --tail 80 oai-amf
-docker logs --tail 80 oai-smf
-docker logs --tail 80 oai-upf
-ip -br addr show oai-cn5g
-```
-
-### gNB radio and connection logs — gNB-T2
-
-```bash
-grep -Ei 'error|fatal|overflow|underflow|late|PRACH|NGSetup|Actual RX gain' \
-  "$HOME/oai-baseline-results/gnb.log" | tail -40
-```
-
-### UE synchronization and session logs — UE-T2
-
-```bash
-grep -Ei 'error|fatal|sync|SIB1|PRACH|RRC|Registration|PDU Session' \
-  "$HOME/oai-baseline-results/ue.log" | tail -40
-```
-
-### UE routing diagnostics — UE-T2
-
-```bash
-ip -br addr show oaitun_ue1
-ip -4 rule show
-ip -4 route show table all
-ip route get 192.168.70.135 from 10.0.0.2
-```
-
-Replace the example addresses with your actual DN and UE IPs. If the UE uses a different source-specific routing table, inspect the actual rules rather than assuming a fixed table number. Do not manually change routes in a shared or managed pod without operator approval.
 
 ### Restarting after a failed run
 
@@ -1348,11 +1133,3 @@ Stop the UE first and then the gNB if a radio/configuration restart is required.
 
 Once these checks pass, the OAI 5G NR SA baseline is established and characterized. It can serve as the reference for subsequent monitoring, RAN-control and wireless research experiments.
 
-## References
-
-- [OpenAirInterface RAN](https://openairinterface.org/ran/)
-- [OpenAirInterface Core Network](https://openairinterface.org/core-network/)
-- [ESnet iperf3 — command reference](https://software.es.net/iperf/invoking.html)
-- [Workshop gNB configuration — x310.conf](./x310.conf)
-
-The container assignments, configuration and softmodem launch arguments are taken from the supplied workshop gNB and UE quick guides. The ping and throughput measurement procedure, logging, checkpoints and troubleshooting extend those guides. The example addresses and output are illustrative; follow the runtime checks on your assigned testbed.
