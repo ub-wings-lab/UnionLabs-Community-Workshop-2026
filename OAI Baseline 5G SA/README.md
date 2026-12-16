@@ -1027,29 +1027,13 @@ iperf3 -c 192.168.70.135 -B 10.0.0.2 -p 5201 -u -R -b 1M -l 1000 -t 30 -i 1
 
 Traffic direction: DN (UDP sender) → UPF → gNB → UE (UDP receiver). The `-R` flag reverses the data direction.
 
-### 10.5 Optional controlled-load experiment: increase to 2 Mbit/s
-
-If the 1 Mbit/s tests complete successfully, repeat at 2 Mbit/s. Keep all radio settings unchanged so that the offered traffic rate is the only intentionally changed experimental variable.
-
-**UDP uplink:**
-
-```bash
-iperf3 -c 192.168.70.135 -B 10.0.0.2 -p 5201 -u -b 2M -l 1000 -t 30 -i 1
-```
-
-**UDP downlink:**
-
-```bash
-iperf3 -c 192.168.70.135 -B 10.0.0.2 -p 5201 -u -R -b 2M -l 1000 -t 30 -i 1
-```
-
 | Additional option | Meaning |
 | --- | --- |
 | `-u` | Generates UDP traffic instead of TCP. |
 | `-b 1M` / `-b 2M` | Sets the target sending bitrate to 1 / 2 Mbit/s. |
 | `-l 1000` | Sets the UDP application datagram payload length to 1000 bytes. |
 
-### 10.6 Observe and record the UDP results
+### 10.5 Observe and record the UDP results
 
 If you started the server in the foreground, observe its output in **gNB-T3** during each test. If the server is already running as a daemon, use the final summaries printed in **UE-T2**; do not restart the daemon just to see its output.
 
@@ -1064,7 +1048,7 @@ The sender's target rate is not the same as the receiver's measured throughput. 
 **Checkpoint:** UDP tests complete in both directions and the receiver summaries report bitrate, jitter and packet loss. Record any losses rather than hiding unsuccessful measurements.
 
 
-### 10.7 Understand what the baseline demonstrates
+### 10.6 Understand what the baseline demonstrates
 
 - Successful cell synchronization shows the UE can receive and detect the gNB signal.
 - Successful registration shows that the radio control connection and core subscriber access procedure are functioning.
@@ -1072,7 +1056,7 @@ The sender's target rate is not the same as the receiver's measured throughput. 
 - TCP throughput shows delivered reliable data performance in each direction; UDP throughput, jitter and loss show how the network responds to a controlled offered load.
 - Uplink and downlink performance may differ because of TDD slot allocation, RF conditions, scheduling and host/radio processing. These application measurements alone do not determine the specific cause of a performance limitation.
 
-## Step 12 — Stop the experiment and release resources
+## Step 11 — Stop the experiment and release resources
 
 After collecting the results, stop the processes in the following order. Do not release either pod before saving its results.
 
