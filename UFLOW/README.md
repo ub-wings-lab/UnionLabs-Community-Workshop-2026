@@ -47,6 +47,8 @@ The diagram shows logical application connectivity, not dedicated physical links
 
 ### 1.2. Install and verify the SDK
 
+**Download the UFLOW SDK from the git repo, which is a ZIP file then extract inside your workspace Folder**. 
+
 Run the following commands in **each pod**. The workshop assumes the instructor has placed the extracted SDK in `/workspace/UFLOW_SDK`. If it is elsewhere, change the directory accordingly. Python 3.10 or newer is required.
 
 ```bash
@@ -280,6 +282,12 @@ The console is a starting point. Researchers can also use the SDK directly in th
 
 ### 9.1. TCP echo application
 
+Need to copy both the files in the below directory :
+
+```bash
+cd /workspace/UFLOW_SDK
+```
+
 On Pod B, create `tcp_server.py` by copying this entire command into the terminal:
 
 ```bash
@@ -455,6 +463,12 @@ Check the receiver output and the client reply, RTT and statistics. Repeat the c
 
 ### 9.2. UDP echo application
 
+Need to copy both the files in the below directory :
+
+```bash
+cd /workspace/UFLOW_SDK
+```
+
 On Pod B, create `udp_server.py` by copying this entire command into the terminal:
 
 ```bash
@@ -572,6 +586,12 @@ Check the receiver output and the client reply, RTT and statistics. Repeat the c
 ### 9.3. QUIC echo application
 
 Complete the public invitation exchange in Section 4 first, using the same Linux user and default certificate paths. Stop the consoles before running these scripts.
+
+Need to copy both the files in the below directory :
+
+```bash
+cd /workspace/UFLOW_SDK
+```
 
 On Pod B, create `quic_server.py` by copying this entire command into the terminal:
 
@@ -778,6 +798,12 @@ Check the receiver output and the client reply, RTT and statistics. Repeat the c
 In this example, Pod A acts as a measurement producer and Pods B and C act as independent consumers. The producer generates synthetic signal-power and SNR values for demonstration. These are not measurements from a real radio. In a real experiment, replace the synthetic values with measurements obtained from your USRP, GNU Radio flowgraph or another application.
 
 ### 10.1. Start the receiver on B and C
+
+Need to copy both the files in the below directory :
+
+```bash
+cd /workspace/UFLOW_SDK
+```
 
 Copy the following command on both receiver pods. It creates a TCP receiver that saves newline-delimited JSON records to a CSV file. The receiver handles one producer connection at a time and acknowledges each saved record.
 
