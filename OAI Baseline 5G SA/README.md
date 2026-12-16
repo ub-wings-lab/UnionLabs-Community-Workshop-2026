@@ -1056,7 +1056,7 @@ The sender's target rate is not the same as the receiver's measured throughput. 
 - TCP throughput shows delivered reliable data performance in each direction; UDP throughput, jitter and loss show how the network responds to a controlled offered load.
 - Uplink and downlink performance may differ because of TDD slot allocation, RF conditions, scheduling and host/radio processing. These application measurements alone do not determine the specific cause of a performance limitation.
 
-## Step 12 — Stop the experiment and release resources
+## Step 11 — Stop the experiment and release resources
 
 After collecting the results, stop the processes in the following order. Do not release either pod before saving its results.
 
