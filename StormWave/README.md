@@ -77,7 +77,7 @@ python3 -c 'import numpy; from gnuradio import gr, blocks, uhd; print("Dependenc
 Answer the interactive prompts:
 
 1. Enter **`y`** for **Reserve one radio for the StormWave GUI monitor?** and select **M** by its IP/serial. M is removed from the later TX/RX choices.(select monitor usrp **`192.168.10.21`**)
-2. Select **T** (select usrp **`192.168.10.16`**) as **TRANSMITTER** and **R**(select usrp **`192.168.10.17`**) as **RECEIVER**. Verify each address, not only its menu number.
+2. Select **T** (select usrp **`192.168.10.16`**) as **TRANSMITTER** and **R**(select usrp **`192.168.10.39`**) as **RECEIVER**. Verify each address, not only its menu number.
 3. Choose the receiver RF input, **`RX2`** or **`TX/RX`**, matching the physical connection. The script uses `TX/RX` on the transmitter. Check the printed UHD frontend and antenna at startup.
 4. Set **Output folder** to a path in your persistent workspace, such as `<WORKSPACE_PATH>/stormwave_run_01`, replacing the placeholder with the real path.
 5. Select the first-run values in the table and enter the duration in **minutes**. Check the disk estimate and enter **`y`** at **Start this RF transmission?**.
